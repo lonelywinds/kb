@@ -20,7 +20,7 @@ services:
 
   standalone:
     container_name: milvus-standalone
-    image: milvusdb/milvus:v2.4.17
+    image: milvusdb/milvus:v2.4.17   # 镜像源拉不到2.6，暂用本地已有的2.4.17；可视化用内置WebUI http://127.0.0.1:9091/webui/
     command: ["milvus", "run", "standalone"]
     security_opt:
     - seccomp:unconfined
@@ -40,17 +40,8 @@ services:
       - "9091:9091"
     depends_on:
       - "etcd"
-
-  attu:
-    container_name: attu
-    image: zilliz/attu:latest
-    networks: [default]
-    ports:
-      - "3000:3000"
-    environment:
-      MILVUS_URL: milvus-standalone:19530
-    depends_on:
-      - "standalone"
+    # attu 暂缓：attu v3.0 仅支持 milvus 2.6+，v2.4 系镜像被国内镜像源屏蔽；
+    # 可视化先用 Milvus 内置 WebUI: http://127.0.0.1:9091/webui/
 
 networks:
   default:

@@ -74,6 +74,18 @@ java -Dfile.encoding=UTF-8 -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main
 - ingest 幂等（删库重灌），检索代码只走 LangChain4j EmbeddingStore 抽象；
 - 图片文本合并策略：OCR(chars≥50) 优先，稀疏图走 VL 描述，两者并入 chunk 正文。
 
+## 下载三步走纪律（供应链安全，2026-11-20 立）
+
+教训：镜像加速站是不可信的第三方再分发；attu:latest 不 pin 版本导致 v3.0 不兼容事故。
+
+1. **查官方**：先 api.github.com / vendor API 拿「准确版本号 + sha256/digest」（信任锚，永远直连官方）；
+2. **走通道**：官方直连优先，不通才走镜像/代理——镜像只当传输管道，不当信任源；
+3. **验哈希**：`tools/Get-VerifiedDownload.ps1 -Url <下载> -Sha256 <官方哈希> -Out <落盘>`，不匹配自动删并报警；
+4. **pin 死版本**：任何安装/镜像不用 latest，写全版本号；
+5. 无官方哈希的下载不安装，换渠道。
+
+已按此补验（均通过）：JDK 21.0.13+9（a4dbaa05...）、WSL 3.0.5 MSI（2313efc5...）。
+
 ## 待做（阶段3，练手主战场）
 
 - [ ] 查询改写 agent（多子查询召回）
