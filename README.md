@@ -1,0 +1,83 @@
+# kb-pipeline：200万字云文档 → 本地知识库
+
+## 目录结构
+
+```
+D:\projects\kb\
+├── pom.xml                  # Java 21 + LangChain4j 1.0.0(核心) / 1.0.0-beta5(社区模块)
+├── src\main\java\com\kb\
+│   ├── Main.java            # 入口：parse / chunk / ingest / ask 四个子命令
+│   ├── model\               # DocNode / Chunk（chunks.jsonl 是唯一数据源头）
+│   └── cli\                 # 四个子命令实现
+├── data\                    # 数据目录
+│   ├── source.docx          # 原始文档（WPS导出，285MB）
+│   ├── doc.json             # parse 产物：43,283 节点
+│   ├── images\              # 抽出的 1,698 张图
+│   ├── ocr_results.jsonl    # PaddleOCR 结果（1,325 张文字图）
+│   ├── vl_results.jsonl     # qwen2.5vl 视觉描述（373 张图表）
+│   └── chunks.jsonl         # 分块产物：3,327 块（唯一数据源头，永久保存）
+├── milvus\                  # 基础设施（compose：etcd + milvus + attu）
+│   ├── docker-compose.yml
+│   └── volumes\             # Milvus 持久化数据（kb_chunks collection 在此）
+└── tmp_*.py / tmp_*.log     # 临时脚本与日志（可删）
+```
+
+## 环境
+
+| 组件 | 位置/命令 |
+|---|---|
+| JDK 21 | `D:\soft\jdk21\jdk-21.0.13+9`（JAVA_HOME 已设用户级） |
+| Maven | `D:\soft\apache-maven-3.6.3` |
+| Milvus 2.4.17 | `cd D:\projects\kb\milvus && docker compose up -d`（19530，无认证，本地存储模式） |
+| Attu 可视化 | http://localhost:3000（自动连接 milvus-standalone:19530） |
+| Ollama | bge-m3(embedding,1024维) / qwen2.5:7b(对话) / qwen2.5vl:7b(视觉) |
+| PaddleOCR | Python 3.11.9 (pyenv)，mobile 模型 |
+
+## 全流程命令
+
+```powershell
+# 1. 解析 docx → doc.json + images/
+java -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main parse D:/projects/kb/data/source.docx
+
+# 2. 图片批处理（OCR → 稀疏的走VL）
+python tmp_ocr_batch.py && python tmp_vl_batch.py
+
+# 3. 分块 → chunks.jsonl（唯一数据源头）
+java -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main chunk D:/projects/kb/data/doc.json
+
+# 4. 入库（幂等：先删collection全量重灌；超长块自动切1200字）
+java -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main ingest D:/projects/kb/data/chunks.jsonl
+
+# 5. RAG 问答
+java -Dfile.encoding=UTF-8 -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main ask "你的问题"
+```
+
+## 当天踩坑记录（按时间序）
+
+1. **GitHub 直连被重置** → ghfast.top 镜像代理下载 release 文件
+2. **wsl --install 在线安装卡死 25 分钟** → 改下 MSI 直装（注意：下载被截断会出现 1619/1620 错误，验证文件头 D0 CF 11 E0）
+3. **Docker Desktop 启动失败** → VirtualMachinePlatform Windows 功能未启用，dism 启用+重启
+4. **minio 镜像全镜像源 403** → minio 改 AGPL 后被加速站白名单排除；改用 Milvus 本地存储（COMMON_STORAGE_TYPE=local）彻底去掉 minio
+5. **langchain4j 版本**：核心 1.0.0 + 社区模块(ollama/milvus) 必须用 1.0.0-beta5，groupId 相同版本号不同
+6. **POI 拒绝打开** → ZipSecureFile.setMaxFileCount(20000)（1692 zip 条目 > 默认 1000 防炸弹上限）
+7. **OCR 慢** → 默认 server 模型 CPU 单张 30s；换 PP-OCRv5_mobile_det/rec 提速 15 倍
+8. **Ollama bge-m3 上下文** → 默认 ctx 2048 token，超长块报 "input length exceeds"；ingest 里切 1200 字子段
+9. **fat jar 里 gRPC 死活连不上（DEADLINE_EXCEEDED）但普通 classpath 正常** → Maven Shade 必须加 ServicesResourceTransformer 合并 META-INF/services，否则 gRPC/netty SPI 注册文件被覆盖
+10. **localhost 在容器/Java 里的坑** → Attu 填 milvus-standalone:19530（容器名）；Java 连 127.0.0.1
+11. **wslrelay.exe 抢占 127.0.0.1:19530**（WSL 端口镜像）→ 实测不影响实际连接，但排查时容易误导
+12. **PowerShell 传参** → -Dfile.encoding 要加引号；python -c 一律改写临时脚本文件
+
+## 纪律（阶段2定下的架构原则）
+
+- **chunks.jsonl 是唯一数据源头**，向量库只是衍生物，随时可全量重灌；
+- embedding 锁定 bge-m3（1024维）；换模型=重算全库，从 chunks.jsonl 重跑 ingest 即可；
+- ingest 幂等（删库重灌），检索代码只走 LangChain4j EmbeddingStore 抽象；
+- 图片文本合并策略：OCR(chars≥50) 优先，稀疏图走 VL 描述，两者并入 chunk 正文。
+
+## 待做（阶段3，练手主战场）
+
+- [ ] 查询改写 agent（多子查询召回）
+- [ ] 自检 agent（依据不足自动重检索）
+- [ ] 混合检索+重排（BM25+向量+RRF+rerank）
+- [ ] @Tool 工具化（查库/定位原文/展示图片）
+- [ ] 评测集 30~50 题回归
