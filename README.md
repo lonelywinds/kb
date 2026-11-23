@@ -19,7 +19,12 @@ D:\projects\kb\
 ├── milvus\                  # 基础设施（compose：etcd + milvus + attu）
 │   ├── docker-compose.yml
 │   └── volumes\             # Milvus 持久化数据（kb_chunks collection 在此）
-└── tmp_*.py / tmp_*.log     # 临时脚本与日志（可删）
+├── tools\                   # 辅助脚本（入 git；要长期留用的脚本放这里，别用 tmp_ 前缀）
+│   ├── Get-VerifiedDownload.ps1   # 下载校验闸门（见下方"下载三步走纪律"）
+│   ├── ocr_batch.py / vl_batch.py # 图片批处理，全流程第 2 步
+│   ├── make_browse.py             # 由 chunks.jsonl 生成 data\browse.html
+│   └── peek.py / ocr_stats.py / chunk_check.py / schema.py   # Milvus / OCR / 切块结果检查
+└── tmp_*.py / tmp_*.log / tmp_*.txt   # 临时文件：可删；被 .gitignore 排除，删了 git 找不回
 ```
 
 ## 环境
@@ -40,7 +45,7 @@ D:\projects\kb\
 java -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main parse D:/projects/kb/data/source.docx
 
 # 2. 图片批处理（OCR → 稀疏的走VL）
-python tmp_ocr_batch.py && python tmp_vl_batch.py
+python tools/ocr_batch.py && python tools/vl_batch.py
 
 # 3. 分块 → chunks.jsonl（唯一数据源头）
 java -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main chunk D:/projects/kb/data/doc.json
