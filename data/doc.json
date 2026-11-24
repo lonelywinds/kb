@@ -9386,7 +9386,7 @@
   "index" : 1564,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"主线程数据：\" + threadLocal.get());",
+  "text" : "log.info(\"主线程数据：\" + threadLocal.get());",
   "image_path" : null
 }, {
   "index" : 1565,
@@ -13394,7 +13394,7 @@
   "index" : 2232,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(orderService);",
+  "text" : "log.info(orderService);",
   "image_path" : null
 }, {
   "index" : 2233,
@@ -13520,13 +13520,13 @@
   "index" : 2253,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(orderService);",
+  "text" : "log.info(orderService);",
   "image_path" : null
 }, {
   "index" : 2254,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(vipUserInfo.size());",
+  "text" : "log.info(vipUserInfo.size());",
   "image_path" : null
 }, {
   "index" : 2255,
@@ -14138,7 +14138,7 @@
   "index" : 2356,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"init...\");",
+  "text" : "log.info(\"init...\");",
   "image_path" : null
 }, {
   "index" : 2357,
@@ -14402,7 +14402,7 @@
   "index" : 2400,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Entering method: \" + method.getName() + \" with arguments: \" + Arrays.toString(args));",
+  "text" : "log.info(\"Entering method: \" + method.getName() + \" with arguments: \" + Arrays.toString(args));",
   "image_path" : null
 }, {
   "index" : 2401,
@@ -14498,7 +14498,7 @@
   "index" : 2416,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Before addUser method called\");",
+  "text" : "log.info(\"Before addUser method called\");",
   "image_path" : null
 }, {
   "index" : 2417,
@@ -14558,7 +14558,7 @@
   "index" : 2426,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"方法执行前执行\");",
+  "text" : "log.info(\"方法执行前执行\");",
   "image_path" : null
 }, {
   "index" : 2427,
@@ -14612,7 +14612,7 @@
   "index" : 2435,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"方法return后执行\");",
+  "text" : "log.info(\"方法return后执行\");",
   "image_path" : null
 }, {
   "index" : 2436,
@@ -14660,7 +14660,7 @@
   "index" : 2443,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"方法抛出异常后执行\");",
+  "text" : "log.info(\"方法抛出异常后执行\");",
   "image_path" : null
 }, {
   "index" : 2444,
@@ -14714,7 +14714,7 @@
   "index" : 2452,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"方法执行Around前\");",
+  "text" : "log.info(\"方法执行Around前\");",
   "image_path" : null
 }, {
   "index" : 2453,
@@ -14726,7 +14726,7 @@
   "index" : 2454,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"方法执行Around后\");",
+  "text" : "log.info(\"方法执行Around后\");",
   "image_path" : null
 }, {
   "index" : 2455,
@@ -14894,7 +14894,7 @@
   "index" : 2482,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"before...\");",
+  "text" : "log.info(\"before...\");",
   "image_path" : null
 }, {
   "index" : 2483,
@@ -14906,7 +14906,7 @@
   "index" : 2484,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"after...\");",
+  "text" : "log.info(\"after...\");",
   "image_path" : null
 }, {
   "index" : 2485,
@@ -15254,7 +15254,7 @@
   "index" : 2542,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Before executing \" + joinPoint.getSignature());",
+  "text" : "log.info(\"Before executing \" + joinPoint.getSignature());",
   "image_path" : null
 }, {
   "index" : 2543,
@@ -15326,7 +15326,7 @@
   "index" : 2554,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"After executing \" + joinPoint.getSignature() + \", result: \" + result);",
+  "text" : "log.info(\"After executing \" + joinPoint.getSignature() + \", result: \" + result);",
   "image_path" : null
 }, {
   "index" : 2555,
@@ -15398,7 +15398,7 @@
   "index" : 2566,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Exception occurred in \" + joinPoint.getSignature() + \", exception: \" + exception);",
+  "text" : "log.info(\"Exception occurred in \" + joinPoint.getSignature() + \", exception: \" + exception);",
   "image_path" : null
 }, {
   "index" : 2567,
@@ -15470,7 +15470,7 @@
   "index" : 2578,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"After executing \" + joinPoint.getSignature());",
+  "text" : "log.info(\"After executing \" + joinPoint.getSignature());",
   "image_path" : null
 }, {
   "index" : 2579,
@@ -15548,7 +15548,7 @@
   "index" : 2591,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Before executing \" + proceedingJoinPoint.getSignature());",
+  "text" : "log.info(\"Before executing \" + proceedingJoinPoint.getSignature());",
   "image_path" : null
 }, {
   "index" : 2592,
@@ -15578,7 +15578,7 @@
   "index" : 2596,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Exception occurred in \" + proceedingJoinPoint.getSignature() + \", exception: \" + e);",
+  "text" : "log.info(\"Exception occurred in \" + proceedingJoinPoint.getSignature() + \", exception: \" + e);",
   "image_path" : null
 }, {
   "index" : 2597,
@@ -15596,7 +15596,7 @@
   "index" : 2599,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"After executing \" + proceedingJoinPoint.getSignature() + \",result: \" + result);",
+  "text" : "log.info(\"After executing \" + proceedingJoinPoint.getSignature() + \",result: \" + result);",
   "image_path" : null
 }, {
   "index" : 2600,
@@ -18896,7 +18896,7 @@
   "index" : 3149,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(JSON.toJSON(huihui).toString());",
+  "text" : "log.info(JSON.toJSON(huihui).toString());",
   "image_path" : null
 }, {
   "index" : 3150,
@@ -18932,7 +18932,7 @@
   "index" : 3155,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(gson.toJson(huihui));",
+  "text" : "log.info(gson.toJson(huihui));",
   "image_path" : null
 }, {
   "index" : 3156,
@@ -18962,7 +18962,7 @@
   "index" : 3160,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(huihui.isMan());",
+  "text" : "log.info(huihui.isMan());",
   "image_path" : null
 }, {
   "index" : 3161,
@@ -28490,7 +28490,7 @@
   "index" : 4748,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Result: \" + cause);",
+  "text" : "log.info(\"Result: \" + cause);",
   "image_path" : null
 }, {
   "index" : 4749,
@@ -34862,7 +34862,7 @@
   "index" : 5810,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(product.getProductName());",
+  "text" : "log.info(product.getProductName());",
   "image_path" : null
 }, {
   "index" : 5811,
@@ -46136,7 +46136,7 @@
   "index" : 7689,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(UUID.randomUUID());",
+  "text" : "log.info(UUID.randomUUID());",
   "image_path" : null
 }, {
   "index" : 7690,
@@ -54224,13 +54224,13 @@
   "index" : 9037,
   "type" : "text",
   "level" : null,
-  "text" : "timer.newTimeout(timeout -> System.out.println(\"10s后执行\"),10, TimeUnit.SECONDS);",
+  "text" : "timer.newTimeout(timeout -> log.info(\"10s后执行\"),10, TimeUnit.SECONDS);",
   "image_path" : null
 }, {
   "index" : 9038,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"主线程执行完毕\");",
+  "text" : "log.info(\"主线程执行完毕\");",
   "image_path" : null
 }, {
   "index" : 9039,
@@ -68804,7 +68804,7 @@
   "index" : 11467,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"执行方法之前\");",
+  "text" : "log.info(\"执行方法之前\");",
   "image_path" : null
 }, {
   "index" : 11468,
@@ -68822,7 +68822,7 @@
   "index" : 11470,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"执行方法之后\");",
+  "text" : "log.info(\"执行方法之后\");",
   "image_path" : null
 }, {
   "index" : 11471,
@@ -136406,7 +136406,7 @@
   "index" : 22734,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(user);",
+  "text" : "log.info(user);",
   "image_path" : null
 }, {
   "index" : 22735,
@@ -136676,7 +136676,7 @@
   "index" : 22779,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(user.job());",
+  "text" : "log.info(user.job());",
   "image_path" : null
 }, {
   "index" : 22780,
@@ -140918,7 +140918,7 @@
   "index" : 23486,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"执行了单例类的方法\");",
+  "text" : "log.info(\"执行了单例类的方法\");",
   "image_path" : null
 }, {
   "index" : 23487,
@@ -140966,7 +140966,7 @@
   "index" : 23494,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(Singleton.INSTANCE);",
+  "text" : "log.info(Singleton.INSTANCE);",
   "image_path" : null
 }, {
   "index" : 23495,
@@ -151802,13 +151802,13 @@
   "index" : 25300,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(checker.exists(12345678));  // true",
+  "text" : "log.info(checker.exists(12345678));  // true",
   "image_path" : null
 }, {
   "index" : 25301,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(checker.exists(199999999)); // false",
+  "text" : "log.info(checker.exists(199999999)); // false",
   "image_path" : null
 }, {
   "index" : 25302,
@@ -154724,7 +154724,7 @@
   "index" : 25787,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Loading data for key: \" + key);",
+  "text" : "log.info(\"Loading data for key: \" + key);",
   "image_path" : null
 }, {
   "index" : 25788,
@@ -161588,7 +161588,7 @@
   "index" : 26931,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Sending data: \" + payload);",
+  "text" : "log.info(\"Sending data: \" + payload);",
   "image_path" : null
 }, {
   "index" : 26932,
@@ -161636,7 +161636,7 @@
   "index" : 26939,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Data is valid.\");",
+  "text" : "log.info(\"Data is valid.\");",
   "image_path" : null
 }, {
   "index" : 26940,
@@ -166916,19 +166916,19 @@
   "index" : 27819,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(ip2Long(\"192.168.0.1\"));        //3232235521",
+  "text" : "log.info(ip2Long(\"192.168.0.1\"));        //3232235521",
   "image_path" : null
 }, {
   "index" : 27820,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(long2Ip(3232235521L));        //192.168.0.1",
+  "text" : "log.info(long2Ip(3232235521L));        //192.168.0.1",
   "image_path" : null
 }, {
   "index" : 27821,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(ip2Long(\"10.0.0.1\"));        // 167772161",
+  "text" : "log.info(ip2Long(\"10.0.0.1\"));        // 167772161",
   "image_path" : null
 }, {
   "index" : 27822,
@@ -177488,7 +177488,7 @@
   "index" : 29581,
   "type" : "text",
   "level" : null,
-  "text" : "new Thread(() -> System.out.println(queue.take())).start();",
+  "text" : "new Thread(() -> log.info(queue.take())).start();",
   "image_path" : null
 }, {
   "index" : 29582,
@@ -229664,7 +229664,7 @@
   "index" : 38277,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"offset:\" + offset);",
+  "text" : "log.info(\"offset:\" + offset);",
   "image_path" : null
 }, {
   "index" : 38278,
@@ -229748,7 +229748,7 @@
   "index" : 38291,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(selectColor(colorArr, weightArr));",
+  "text" : "log.info(selectColor(colorArr, weightArr));",
   "image_path" : null
 }, {
   "index" : 38292,
@@ -253028,7 +253028,7 @@
   "index" : 42171,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Coupon \" + couponId + \" has been marked as invalid.\");",
+  "text" : "log.info(\"Coupon \" + couponId + \" has been marked as invalid.\");",
   "image_path" : null
 }, {
   "index" : 42172,
@@ -253580,7 +253580,7 @@
   "index" : 42263,
   "type" : "text",
   "level" : null,
-  "text" : "System.out.println(\"Processing \" + request);",
+  "text" : "log.info(\"Processing \" + request);",
   "image_path" : null
 }, {
   "index" : 42264,
