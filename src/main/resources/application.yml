@@ -1,0 +1,33 @@
+spring:
+  main:
+    # web/CLI 模式由 Main 按子命令裁决，此处不再配置 web-application-type
+    # AI beans 首次使用才初始化，跑 parse/chunk 时即使 Ollama/Milvus 没开也不报错
+    lazy-initialization: true
+  kafka:
+    bootstrap-servers: localhost:9092
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 200MB
+  ai:
+    ollama:
+      base-url: http://localhost:11434
+      chat:
+        options:
+          model: qwen2.5:7b
+          temperature: 0.1
+      embedding:
+        options:
+          model: bge-m3
+    vectorstore:
+      milvus:
+        collection-name: kb_chunks_springai   # 与 LangChain4j 的 kb_chunks 并存，对比用
+        embedding-dimension: 1024             # bge-m3
+        initialize-schema: true
+
+kb:
+  minio:
+    endpoint: http://127.0.0.1:9000
+    access-key: minioadmin
+    secret-key: minioadmin
+    bucket: kb-uploads

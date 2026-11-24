@@ -35,6 +35,8 @@ D:\projects\kb\
 | Maven | `D:\soft\apache-maven-3.6.3` |
 | Milvus 2.5.18 | `cd D:\projects\kb\milvus && docker compose up -d`（19530，无认证，本地存储模式） |
 | 可视化 | Milvus 内置 WebUI http://127.0.0.1:9091/webui/（attu 暂缓，见坑13） |
+| Web 上传服务 | `java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar web` → http://127.0.0.1:8080（上传到 minio kb-uploads 桶，见坑15） |
+| minio 对象存储 | http://127.0.0.1:9001 控制台（minioadmin/minioadmin），API :9000 |
 | Ollama | bge-m3(embedding,1024维) / qwen2.5:7b(对话) / qwen2.5vl:7b(视觉) |
 | PaddleOCR | Python 3.11.9 (pyenv)，mobile 模型 |
 
@@ -42,19 +44,22 @@ D:\projects\kb\
 
 ```powershell
 # 1. 解析 docx → doc.json + images/
-java -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main parse D:/projects/kb/data/source.docx
+java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar parse D:/projects/kb/data/source.docx
 
 # 2. 图片批处理（OCR → 稀疏的走VL）
 python tools/ocr_batch.py && python tools/vl_batch.py
 
 # 3. 分块 → chunks.jsonl（唯一数据源头）
-java -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main chunk D:/projects/kb/data/doc.json
+java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar chunk D:/projects/kb/data/doc.json
 
 # 4. 入库（幂等：先删collection全量重灌；超长块自动切1200字）
-java -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main ingest D:/projects/kb/data/chunks.jsonl
+java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar ingest D:/projects/kb/data/chunks.jsonl
 
 # 5. RAG 问答
-java -Dfile.encoding=UTF-8 -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main ask "你的问题"
+java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar ask "你的问题"
+
+# 6. Web 文件上传服务（minio 桶 kb-uploads，Ctrl+C 退出）
+java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar web
 ```
 
 ## 当天踩坑记录（按时间序）
@@ -72,6 +77,8 @@ java -Dfile.encoding=UTF-8 -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main
 11. **wslrelay.exe 抢占 127.0.0.1:19530**（WSL 端口镜像）→ 实测不影响实际连接，但排查时容易误导
 12. **PowerShell 传参** → -Dfile.encoding 要加引号；python -c 一律改写临时脚本文件
 13. **milvusdb/milvus 官方源拉不到新版本**（2.4 系之外）→ daocloud 镜像站显式拉取 v2.5.18 + 本地 retag，compose 仍 pin v2.5.18；本地 digest `sha256:36c29080...`（Docker Hub 直连不通，官方 digest 对拍未完成，网络可用时补验）。升级 2.4→2.5 后用内置 WebUI 替代 attu（attu v3.0 仅支持 2.6+）
+14. **minio 镜像国内全 registry 通道不分发**（AGPL 白名单排除：官方源 denied、daocloud invalid repository、1ms/1panel not found/超时）→ 走 dl.minio.org.cn 官网下二进制（版本 RELEASE.2025-07-23T15-54-02Z，org.cn 比官方滞后约 3 个月属正常）+ sha256 对拍官方 checksum + alpine 基底本地构建 `minio:RELEASE...-local`（构建目录 milvus/minio-build/，106MB 二进制已 gitignore）。Docker Hub API / quay API / GitHub release asset 三渠道当时均不可达，可日后重试直连
+15. **shade fat jar 焊死 spring.factories（CLI 无症状的深坑，Web 模式全面爆发）** → AppendingTransformer 是裸字节拼接，某依赖的 spring.factories 末行无换行，把 Boot 主 jar 的键行焊死 → ConfigDataEnvironmentPostProcessor 等十几个 listener/后处理器解析丢失 → **application.yml 永不加载**（minio 配置 null、lazy 失效、multipart 限制失效全同因）。文本 grep 看着正常但 Properties 解析全丢。诊断套路：jshell 探针 `SpringFactoriesLoader.loadFactories(ApplicationListener.class)` 计数，只剩 1 个即中招。修复：**弃 shade 切 spring-boot-maven-plugin repackage**（嵌套 jar 结构无需合并任何注册文件），运行命令 java -cp 改 java -jar。连带发现：yml 的 `spring.main.web-application-type: none` 会覆盖代码里 builder.web(SERVLET)——web/CLI 模式统一由 Main 按子命令裁决，yml 不再配置
 
 ## 纪律（阶段2定下的架构原则）
 

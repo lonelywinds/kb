@@ -7,6 +7,9 @@ data/source.docx
 data/images/
 data/browse.html
 milvus/volumes/
+milvus/minio-build/minio
+kafka/volumes/
+dependency-reduced-pom.xml
 
 # 中间产物按需保留：doc.json / ocr_results.jsonl / vl_results.jsonl / chunks.jsonl
 # 若仓库将来推远端且嫌大，可取消下面注释

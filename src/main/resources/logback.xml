@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 不配此文件时 logback 走默认 root=DEBUG，milvus/grpc/netty 会刷屏——引入 logger 后必配 -->
+<configuration>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss} %-5level %logger{20} - %msg%n</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 框架噪音压级：grpc/netty 在 INFO 级别也闲不住 -->
+    <logger name="io.milvus" level="WARN"/>
+    <logger name="io.grpc" level="WARN"/>
+    <logger name="org.apache.poi" level="WARN"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+
+</configuration>

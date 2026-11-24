@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>kb 文件库</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Microsoft YaHei", sans-serif; background: #f5f6f8; color: #2c3e50; padding: 32px; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: #8a94a6; font-size: 13px; margin-bottom: 24px; }
+  .card { background: #fff; border-radius: 10px; padding: 24px; margin-bottom: 20px;
+          box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .drop { border: 2px dashed #b8c2d0; border-radius: 8px; padding: 36px 16px; text-align: center;
+          color: #8a94a6; cursor: pointer; transition: .15s; }
+  .drop:hover, .drop.on { border-color: #4a90d9; color: #4a90d9; background: #f0f7ff; }
+  .btn { background: #4a90d9; color: #fff; border: 0; border-radius: 6px; padding: 9px 26px;
+         font-size: 14px; cursor: pointer; margin-top: 14px; }
+  .btn:disabled { background: #b8c2d0; cursor: not-allowed; }
+  .bar { height: 6px; background: #e8ecf1; border-radius: 3px; margin-top: 16px; overflow: hidden; display: none; }
+  .bar i { display: block; height: 100%; width: 0; background: #4a90d9; transition: width .15s; }
+  .msg { margin-top: 10px; font-size: 13px; color: #148f77; }
+  .msg.err { color: #c0392b; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #eef1f5; }
+  th { color: #8a94a6; font-weight: 500; }
+  td a { color: #4a90d9; text-decoration: none; }
+  .thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; vertical-align: middle; }
+  .empty { text-align: center; color: #b8c2d0; padding: 28px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>kb 文件库</h1>
+  <div class="sub">上传到本地 minio（桶 kb-uploads）· 单文件上限 200MB</div>
+
+  <div class="card">
+    <div class="drop" id="drop">点击选择或拖拽文件到此处（可多选）</div>
+    <input type="file" id="picker" multiple hidden>
+    <div class="bar" id="bar"><i id="fill"></i></div>
+    <button class="btn" id="up" disabled>上传</button>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead><tr><th style="width:60px"></th><th>文件名</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const drop = document.getElementById('drop');
+const picker = document.getElementById('picker');
+const up = document.getElementById('up');
+const bar = document.getElementById('bar');
+const fill = document.getElementById('fill');
+const msg = document.getElementById('msg');
+const rows = document.getElementById('rows');
+let files = [];
+
+drop.onclick = () => picker.click();
+picker.onchange = () => setFiles(picker.files);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('on'); };
+drop.ondragleave = () => drop.classList.remove('on');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); setFiles(e.dataTransfer.files); };
+
+function setFiles(list) {
+  files = [...list];
+  up.disabled = !files.length;
+  msg.className = 'msg';
+  msg.textContent = files.length ? `已选 ${files.length} 个文件` : '';
+}
+
+up.onclick = () => {
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f));
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/files');
+  xhr.upload.onprogress = e => {
+    bar.style.display = 'block';
+    fill.style.width = (e.loaded / e.total * 100).toFixed(1) + '%';
+  };
+  xhr.onload = () => {
+    if (xhr.status === 200) {
+      msg.className = 'msg';
+      msg.textContent = '上传完成';
+      picker.value = '';
+      setFiles([]);
+      refresh();
+    } else {
+      msg.className = 'msg err';
+      msg.textContent = '上传失败: ' + xhr.responseText;
+    }
+    setTimeout(() => bar.style.display = 'none', 800);
+  };
+  xhr.onerror = () => { msg.className = 'msg err'; msg.textContent = '网络错误'; };
+  xhr.send(fd);
+};
+
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/files');
+    const list = await res.json();
+    if (!list.length) {
+      rows.innerHTML = '<tr><td colspan="5" class="empty">还没有文件</td></tr>';
+      return;
+    }
+    rows.innerHTML = list.map(f => {
+      const isImg = /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name);
+      const thumb = isImg ? `<img class="thumb" src="${f.url}" loading="lazy">` : '';
+      return `<tr>
+        <td>${thumb}</td>
+        <td title="${f.object}">${f.name}</td>
+        <td>${fmtSize(f.size)}</td>
+        <td>${f.lastModified}</td>
+        <td><a href="${f.url}" target="_blank">下载/预览</a></td>
+      </tr>`;
+    }).join('');
+  } catch (e) {
+    rows.innerHTML = '<tr><td colspan="5" class="empty">加载失败（web 服务起没起？）</td></tr>';
+  }
+}
+
+refresh();
+</script>
+</body>
+</html>
