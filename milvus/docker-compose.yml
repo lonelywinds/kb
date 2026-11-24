@@ -20,7 +20,7 @@ services:
 
   standalone:
     container_name: milvus-standalone
-    image: milvusdb/milvus:v2.4.17   # 镜像源拉不到2.6，暂用本地已有的2.4.17；可视化用内置WebUI http://127.0.0.1:9091/webui/
+    image: milvusdb/milvus:v2.5.18   # 2.5+: 内置WebUI http://127.0.0.1:9091/webui/；镜像经 daocloud 显式拉取+本地tag（见README坑13）
     command: ["milvus", "run", "standalone"]
     security_opt:
     - seccomp:unconfined

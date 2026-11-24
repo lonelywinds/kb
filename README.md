@@ -33,8 +33,8 @@ D:\projects\kb\
 |---|---|
 | JDK 21 | `D:\soft\jdk21\jdk-21.0.13+9`（JAVA_HOME 已设用户级） |
 | Maven | `D:\soft\apache-maven-3.6.3` |
-| Milvus 2.4.17 | `cd D:\projects\kb\milvus && docker compose up -d`（19530，无认证，本地存储模式） |
-| Attu 可视化 | http://localhost:3000（自动连接 milvus-standalone:19530） |
+| Milvus 2.5.18 | `cd D:\projects\kb\milvus && docker compose up -d`（19530，无认证，本地存储模式） |
+| 可视化 | Milvus 内置 WebUI http://127.0.0.1:9091/webui/（attu 暂缓，见坑13） |
 | Ollama | bge-m3(embedding,1024维) / qwen2.5:7b(对话) / qwen2.5vl:7b(视觉) |
 | PaddleOCR | Python 3.11.9 (pyenv)，mobile 模型 |
 
@@ -71,6 +71,7 @@ java -Dfile.encoding=UTF-8 -cp target/kb-pipeline-0.0.1-SNAPSHOT.jar com.kb.Main
 10. **localhost 在容器/Java 里的坑** → Attu 填 milvus-standalone:19530（容器名）；Java 连 127.0.0.1
 11. **wslrelay.exe 抢占 127.0.0.1:19530**（WSL 端口镜像）→ 实测不影响实际连接，但排查时容易误导
 12. **PowerShell 传参** → -Dfile.encoding 要加引号；python -c 一律改写临时脚本文件
+13. **milvusdb/milvus 官方源拉不到新版本**（2.4 系之外）→ daocloud 镜像站显式拉取 v2.5.18 + 本地 retag，compose 仍 pin v2.5.18；本地 digest `sha256:36c29080...`（Docker Hub 直连不通，官方 digest 对拍未完成，网络可用时补验）。升级 2.4→2.5 后用内置 WebUI 替代 attu（attu v3.0 仅支持 2.6+）
 
 ## 纪律（阶段2定下的架构原则）
 

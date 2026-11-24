@@ -5,6 +5,7 @@ target/
 # 大体积数据（不入库，本地保存）
 data/source.docx
 data/images/
+data/browse.html
 milvus/volumes/
 
 # 中间产物按需保留：doc.json / ocr_results.jsonl / vl_results.jsonl / chunks.jsonl
