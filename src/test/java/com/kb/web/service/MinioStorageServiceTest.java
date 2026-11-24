@@ -1,0 +1,192 @@
+package com.kb.web.service;
+
+import com.kb.config.minio.MinioProperties;
+import io.minio.BucketExistsArgs;
+import io.minio.GetPresignedObjectUrlArgs;
+import io.minio.ListObjectsArgs;
+import io.minio.MakeBucketArgs;
+import io.minio.MinioClient;
+import io.minio.PutObjectArgs;
+import io.minio.Result;
+import io.minio.messages.Item;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * MinioStorageService 单测：MinioClient 全 mock，不依赖真实 minio 容器。
+ * 钉行为：桶自动创建时机、对象名规则（日期/短uuid/文件名）、异常包装、列表映射与预签名。
+ */
+class MinioStorageServiceTest {
+
+    private static final MinioProperties PROPS =
+            new MinioProperties("http://127.0.0.1:9000", "minioadmin", "minioadmin", "kb-uploads");
+
+    private MinioClient client;
+    private MinioStorageService service;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        client = mock(MinioClient.class);
+        // 默认桶已存在：构造期 ensureBucket 走 no-op 分支
+        when(client.bucketExists(any(BucketExistsArgs.class))).thenReturn(true);
+        service = new MinioStorageService(client, PROPS);
+    }
+
+    @Nested
+    @DisplayName("构造期 ensureBucket")
+    class EnsureBucket {
+
+        @Test
+        @DisplayName("桶已存在时不重复建桶")
+        void bucketExists_skipsMakeBucket() throws Exception {
+            verify(client, never()).makeBucket(any(MakeBucketArgs.class));
+        }
+
+        @Test
+        @DisplayName("桶缺失时首次构造即自动建桶")
+        void bucketMissing_createsBucket() throws Exception {
+            MinioClient fresh = mock(MinioClient.class);
+            when(fresh.bucketExists(any(BucketExistsArgs.class))).thenReturn(false);
+
+            new MinioStorageService(fresh, PROPS);
+
+            verify(fresh).makeBucket(any(MakeBucketArgs.class));
+        }
+
+        @Test
+        @DisplayName("minio 不可达 → IllegalStateException 且带定位提示")
+        void unreachable_throwsIllegalState() throws Exception {
+            MinioClient dead = mock(MinioClient.class);
+            when(dead.bucketExists(any(BucketExistsArgs.class)))
+                    .thenThrow(new RuntimeException("connection refused"));
+
+            assertThatThrownBy(() -> new MinioStorageService(dead, PROPS))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("minio 不可达")
+                    .hasMessageContaining("connection refused");
+        }
+    }
+
+    @Nested
+    @DisplayName("upload")
+    class Upload {
+
+        @Test
+        @DisplayName("对象名 = 日期/短uuid/原始文件名；putObject 使用配置的桶")
+        void uploads_withDatedObjectKey() throws Exception {
+            String object = service.upload("方案 文档.docx", 100L,
+                    new ByteArrayInputStream("data".getBytes(StandardCharsets.UTF_8)));
+
+            String[] parts = object.split("/");
+            assertThat(parts).hasSize(3);
+            assertThat(parts[0]).isEqualTo(LocalDate.now().toString());
+            assertThat(parts[1]).hasSize(8).matches("[0-9a-f-]{8}");
+            assertThat(parts[2]).isEqualTo("方案 文档.docx");
+
+            ArgumentCaptor<PutObjectArgs> captor = ArgumentCaptor.forClass(PutObjectArgs.class);
+            verify(client).putObject(captor.capture());
+            assertThat(captor.getValue().bucket()).isEqualTo("kb-uploads");
+        }
+
+        @Test
+        @DisplayName("putObject 失败 → 包装为 IllegalStateException(上传失败)")
+        void putFails_wrapsAsIllegalState() throws Exception {
+            when(client.putObject(any(PutObjectArgs.class))).thenThrow(new RuntimeException("io error"));
+
+            assertThatThrownBy(() -> service.upload("a.txt", 1L, new ByteArrayInputStream(new byte[0])))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("上传失败")
+                    .hasMessageContaining("io error");
+        }
+    }
+
+    @Nested
+    @DisplayName("list 与 presignGet")
+    class ListAndPresign {
+
+        @Test
+        @DisplayName("列表项映射：name 取对象名尾段、size/时间透传、预签名 url 挂上")
+        @SuppressWarnings("unchecked")
+        void list_mapsItemFields() throws Exception {
+            Item item = mock(Item.class);
+            when(item.objectName()).thenReturn("2026-11-24/abcd1234/手册.pdf");
+            when(item.size()).thenReturn(2048L);
+            when(item.lastModified()).thenReturn(ZonedDateTime.now(ZoneOffset.UTC));
+
+            Result<Item> result = mock(Result.class);
+            when(result.get()).thenReturn(item);
+            when(client.listObjects(any(ListObjectsArgs.class))).thenReturn(List.of(result));
+            when(client.getPresignedObjectUrl(any(GetPresignedObjectUrlArgs.class)))
+                    .thenReturn("http://127.0.0.1:9000/signed");
+
+            List<MinioStorageService.FileItem> items = service.list();
+
+            assertThat(items).hasSize(1);
+            MinioStorageService.FileItem fi = items.get(0);
+            assertThat(fi.object()).isEqualTo("2026-11-24/abcd1234/手册.pdf");
+            assertThat(fi.name()).isEqualTo("手册.pdf");
+            assertThat(fi.size()).isEqualTo(2048L);
+            assertThat(fi.url()).isEqualTo("http://127.0.0.1:9000/signed");
+        }
+
+        @Test
+        @DisplayName("无目录前缀的对象名：name = object 本身")
+        @SuppressWarnings("unchecked")
+        void list_objectWithoutPrefix_usesFullName() throws Exception {
+            Item item = mock(Item.class);
+            when(item.objectName()).thenReturn("root.txt");
+            when(item.size()).thenReturn(1L);
+            when(item.lastModified()).thenReturn(ZonedDateTime.now(ZoneOffset.UTC));
+
+            Result<Item> result = mock(Result.class);
+            when(result.get()).thenReturn(item);
+            when(client.listObjects(any(ListObjectsArgs.class))).thenReturn(List.of(result));
+            when(client.getPresignedObjectUrl(any(GetPresignedObjectUrlArgs.class)))
+                    .thenReturn("http://127.0.0.1:9000/signed");
+
+            assertThat(service.list().get(0).name()).isEqualTo("root.txt");
+        }
+
+        @Test
+        @DisplayName("listObjects 取结果抛错 → 包装为 IllegalStateException(列表失败)")
+        @SuppressWarnings("unchecked")
+        void listFails_wrapsAsIllegalState() throws Exception {
+            Result<Item> broken = mock(Result.class);
+            when(broken.get()).thenThrow(new RuntimeException("minio down"));
+            when(client.listObjects(any(ListObjectsArgs.class))).thenReturn(List.of(broken));
+
+            assertThatThrownBy(() -> service.list())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("列表失败");
+        }
+
+        @Test
+        @DisplayName("presignGet 失败 → 包装为 IllegalStateException(预签名失败)")
+        void presignFails_wrapsAsIllegalState() throws Exception {
+            when(client.getPresignedObjectUrl(any(GetPresignedObjectUrlArgs.class)))
+                    .thenThrow(new RuntimeException("sign error"));
+
+            assertThatThrownBy(() -> service.presignGet("any/object"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("预签名失败");
+        }
+    }
+}

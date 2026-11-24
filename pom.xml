@@ -132,17 +132,11 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- 测试 -->
+        <!-- 测试：junit/assertj/mockito/spring-test 全家桶，版本统一交给 Boot BOM 配对
+             （显式 pin 与 BOM 仲裁混搭出 CNF 的教训同 slf4j 注释，不再单独 pin） -->
         <dependency>
-            <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <version>5.10.2</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.assertj</groupId>
-            <artifactId>assertj-core</artifactId>
-            <version>3.25.3</version>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
