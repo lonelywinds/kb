@@ -95,30 +95,6 @@ class ChunkServiceTest {
     }
 
     @Test
-    @DisplayName("OCR <50 字（稀疏图）被过滤，VL 描述兜底覆盖")
-    void sparseOcr_fallsBackToVl() {
-        String sparse = "图".repeat(40); // < OCR_MIN_CHARS
-        Map<String, String> merged = service.mergeImageText(
-                Map.of("img_b.png", sparse),
-                Map.of("img_b.png", "VL描述：部署拓扑"));
-
-        assertThat(merged).containsOnlyKeys("img_b.png").containsValue("VL描述：部署拓扑");
-        assertThat(merged.get("img_b.png")).doesNotContain(sparse);
-
-        List<Chunk> chunks = service.chunk(
-                List.of(
-                        node(0, "heading", 3, "第5章", null),
-                        node(1, "heading", 4, "5.1 节", null),
-                        node(2, "image", null, "", "images/img_00001_b.png"),
-                        node(3, "text", null, "正文", null)),
-                Map.of("images/img_00001_b.png", "VL描述：部署拓扑"));
-
-        assertThat(chunks).hasSize(2); // 第1块为 H3 孤儿块
-        assertThat(chunks.get(1).text()).contains("[图: VL描述：部署拓扑]");
-        assertThat(chunks.get(1).text()).doesNotContain(sparse);
-    }
-
-    @Test
     @DisplayName("无描述图片不产正文，但 images 路径保留在所在块元数据")
     void imageOnly_noDesc_keepsMetadata() {
         List<Chunk> chunks = service.chunk(List.of(

@@ -2,6 +2,8 @@ package com.kb.web.controller;
 
 import com.kb.config.kafka.DocIngestTask;
 import com.kb.config.kafka.KbKafkaProducer;
+import com.kb.repo.DocStatus;
+import com.kb.repo.KbDocumentRepository;
 import com.kb.web.service.MinioStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,19 +33,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * FileController 单测：MockMvc standalone 模式，service 全 mock，不起 Spring 容器。
- * 钉行为：上传计数、缺参 400、空文件跳过、storage 异常转 500、列表序列化、任务发布。
+ * 钉行为：上传三件事（存文件/登记 kb_document/发拆分事件）、缺参 400、空文件跳过、
+ * storage 异常转 500、列表序列化。
  */
 class FileControllerTest {
 
     private MinioStorageService storage;
     private KbKafkaProducer producer;
+    private KbDocumentRepository docRepo;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         storage = mock(MinioStorageService.class);
         producer = mock(KbKafkaProducer.class);
-        mvc = MockMvcBuilders.standaloneSetup(new FileController(storage, producer)).build();
+        docRepo = mock(KbDocumentRepository.class);
+        mvc = MockMvcBuilders.standaloneSetup(new FileController(storage, producer, docRepo)).build();
     }
 
     private MockMultipartFile part(String filename, byte[] content) {
@@ -70,7 +75,7 @@ class FileControllerTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<DocIngestTask>> captor = ArgumentCaptor.forClass(List.class);
-        verify(producer).sendDocIngest(captor.capture());
+        verify(producer).sendDocImage(captor.capture());
         assertThat(captor.getValue()).hasSize(2);
         assertThat(captor.getValue().get(0).object()).isEqualTo("2026-11-24/abcd1234/a.docx");
         assertThat(captor.getValue().get(0).filename()).isEqualTo("a.docx");
@@ -85,7 +90,7 @@ class FileControllerTest {
                 .andExpect(status().isBadRequest());
 
         verify(storage, never()).upload(anyString(), anyLong(), any());
-        verify(producer, never()).sendDocIngest(anyList());
+        verify(producer, never()).sendDocImage(anyList());
     }
 
     @Test
@@ -97,7 +102,7 @@ class FileControllerTest {
                 .andExpect(jsonPath("$.uploaded").value(0));
 
         verify(storage, never()).upload(anyString(), anyLong(), any());
-        verify(producer, never()).sendDocIngest(anyList());
+        verify(producer, never()).sendDocImage(anyList());
     }
 
     @Test
@@ -111,7 +116,7 @@ class FileControllerTest {
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.error").value("上传失败: boom"));
 
-        verify(producer, never()).sendDocIngest(anyList());
+        verify(producer, never()).sendDocImage(anyList());
     }
 
     @Test
@@ -133,7 +138,7 @@ class FileControllerTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<DocIngestTask>> captor = ArgumentCaptor.forClass(List.class);
-        verify(producer).sendDocIngest(captor.capture());
+        verify(producer).sendDocImage(captor.capture());
         assertThat(captor.getValue()).hasSize(1);
     }
 
@@ -151,5 +156,22 @@ class FileControllerTest {
                 .andExpect(jsonPath("$[0].size").value(10))
                 .andExpect(jsonPath("$[0].lastModified").value("2026-11-24T10:00"))
                 .andExpect(jsonPath("$[0].url").value("http://signed/a"));
+    }
+
+    @Test
+    @DisplayName("v4 上传三件事：MinIO 存文件后登记 kb_document(pending)，fileId=对象名")
+    void upload_registersPendingDocument() throws Exception {
+        when(storage.upload(anyString(), anyLong(), any()))
+                .thenReturn("2026-11-24/abcd1234/a.docx");
+
+        mvc.perform(multipart("/api/files")
+                        .file(part("a.docx", "AAA".getBytes())))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<com.kb.repo.KbDocument> captor =
+                org.mockito.ArgumentCaptor.forClass(com.kb.repo.KbDocument.class);
+        verify(docRepo).save(captor.capture());
+        assertThat(captor.getValue().getFileId()).isEqualTo("2026-11-24/abcd1234/a.docx");
+        assertThat(captor.getValue().getStatus()).isEqualTo(DocStatus.PENDING);
     }
 }
