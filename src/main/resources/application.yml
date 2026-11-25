@@ -5,6 +5,26 @@ spring:
     lazy-initialization: true
   kafka:
     bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all                    # 等 ISR 全部落盘；Kafka 3.0 起与幂等同为默认，显式写出防回归
+      properties:
+        enable.idempotence: true   # broker 端去重（重试不产生重复）+ 分区内严格有序
+    consumer:
+      group-id: kb-pipeline
+      auto-offset-reset: earliest   # 新 group 从头消费：consumer 没起期间上传的消息不丢
+      max-poll-records: 1           # 单条流水线分钟级：一批多条会超 max.poll.interval.ms(默认5min) 被踢出组
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record              # 每条处理成功即提交，崩溃重投窗口缩到 1 条；上事务后 offset 随事务走，此行退位
+    retry:
+      topic:
+        enabled: true               # 非阻塞重试：失败消息自动路由 main → retry-0/1/2/3 → dlt，主分区不停摆
+        attempts: 5                 # 总尝试次数（含首次）；retry topic 数 = attempts - 1
+        delay: 2s                   # 首级退避，按 multiplier 指数放大：2→4→8→16s，之后进 dlt
+        multiplier: 2
   servlet:
     multipart:
       max-file-size: 200MB
