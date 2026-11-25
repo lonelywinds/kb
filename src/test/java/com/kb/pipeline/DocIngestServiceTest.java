@@ -1,14 +1,12 @@
-package com.kb.web.service;
+package com.kb.pipeline;
 
-import com.kb.pipeline.ChunkService;
-import com.kb.pipeline.DocNode;
-import com.kb.pipeline.ParseService;
 import com.kb.repo.DocStatus;
 import com.kb.repo.ImageStatus;
 import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
 import com.kb.repo.KbImage;
 import com.kb.repo.KbImageRepository;
+import com.kb.web.service.MinioStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

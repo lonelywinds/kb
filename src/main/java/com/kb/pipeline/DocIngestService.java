@@ -1,14 +1,12 @@
-package com.kb.web.service;
+package com.kb.pipeline;
 
-import com.kb.pipeline.Chunk;
-import com.kb.pipeline.ChunkService;
-import com.kb.pipeline.ParseService;
 import com.kb.repo.DocStatus;
 import com.kb.repo.ImageStatus;
 import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
 import com.kb.repo.KbImage;
 import com.kb.repo.KbImageRepository;
+import com.kb.web.service.MinioStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;

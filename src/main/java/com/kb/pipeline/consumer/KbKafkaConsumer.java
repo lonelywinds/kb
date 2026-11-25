@@ -1,8 +1,10 @@
-package com.kb.config.kafka;
+package com.kb.pipeline.consumer;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.kb.web.service.DocIngestService;
+import com.kb.config.kafka.DocIngestTask;
+import com.kb.config.kafka.KbKafkaConfig;
+import com.kb.pipeline.DocIngestService;
 import com.kb.web.service.MinioStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

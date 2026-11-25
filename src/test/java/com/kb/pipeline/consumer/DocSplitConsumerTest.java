@@ -1,4 +1,4 @@
-package com.kb.config.kafka;
+package com.kb.pipeline.consumer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kb.pipeline.DocNode;

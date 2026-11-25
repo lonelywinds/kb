@@ -1,7 +1,9 @@
-package com.kb.config.kafka;
+package com.kb.pipeline.consumer;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kb.config.kafka.DocIngestTask;
+import com.kb.config.kafka.KbKafkaConfig;
 import com.kb.pipeline.MagicBytes;
 import com.kb.pipeline.ParseService;
 import com.kb.repo.DocStatus;
