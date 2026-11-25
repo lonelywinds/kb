@@ -22,8 +22,6 @@ import java.util.Map;
 public class ChunkService {
 
     public static final int MAX_CHARS = 800;
-    /** OCR 文本少于该字数视为稀疏描述，不进合并库（VL 结果不受限）。 */
-    public static final int OCR_MIN_CHARS = 50;
 
     /**
      * 嵌入硬上限默认值（字符），flush 时强制拆分，区别于 {@link #MAX_CHARS} 的软目标。
@@ -58,8 +56,8 @@ public class ChunkService {
     }
 
     /**
-     * 切块。imageText：key=图片相对路径（与 DocNode.imagePath 完全一致），value=描述文本。
-     * OCR 稀疏过滤与 VL 覆盖优先级见 {@link #mergeImageText}。
+     * 切块。imageText：key=图片相对路径（与 DocNode.imagePath 完全一致），value=描述文本
+     * （v4 起唯一来源=kb_image.vl_desc，阶段B从 DB 读，旁挂 jsonl 已退役）。
      */
     public List<Chunk> chunk(List<DocNode> nodes, Map<String, String> imageText) {
         List<Chunk> chunks = new ArrayList<>();
@@ -100,21 +98,6 @@ public class ChunkService {
         }
         flush(chunks, bucket, path(chapter, section), bucketStart, imageText);
         return chunks;
-    }
-
-    /**
-     * 合并图片描述：OCR 稀疏（&lt;{@value #OCR_MIN_CHARS} 字）丢弃，VL 描述不受限且同 key 覆盖 OCR。
-     * （对应老 ImageTextLoader：先加载 ocr_results 再加载 vl_results 的覆盖语义。）
-     */
-    public Map<String, String> mergeImageText(Map<String, String> ocr, Map<String, String> vl) {
-        Map<String, String> merged = new java.util.HashMap<>();
-        ocr.forEach((k, v) -> {
-            if (v != null && v.length() >= OCR_MIN_CHARS) merged.put(k, v);
-        });
-        vl.forEach((k, v) -> {
-            if (v != null && !v.isBlank()) merged.put(k, v);
-        });
-        return Map.copyOf(merged);
     }
 
     private static String path(String chapter, String section) {

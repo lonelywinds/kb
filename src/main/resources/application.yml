@@ -6,6 +6,19 @@
 # 代价：启动即连 Milvus（initialize-schema 建表），Milvus 没起会启动失败——
 # web 服务本就该 fail-fast，不再为已退役的 CLI 子命令保留懒加载。
 spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/kb    # kb-mysql 容器（mysql/docker-compose.yml）
+    username: kb
+    password: kb-mysql-2026
+  jpa:
+    hibernate:
+      ddl-auto: none        # 表结构由 schema.sql 全权管理（CREATE TABLE IF NOT EXISTS 幂等）；
+                            # 不用 validate：TEXT/LIMIT 语法等 MySQL 特性在 Hibernate 校验器下易误报
+    open-in-view: false
+  sql:
+    init:
+      mode: always          # 有显式 datasource 时默认 embedded-only，必须显式打开
+      schema-locations: classpath:schema.sql
   kafka:
     bootstrap-servers: localhost:9092
     producer:
@@ -17,7 +30,8 @@ spring:
     consumer:
       group-id: kb-pipeline
       auto-offset-reset: earliest   # 新 group 从头消费：consumer 没起期间上传的消息不丢
-      max-poll-records: 1           # 单条流水线分钟级：一批多条会超 max.poll.interval.ms(默认5min) 被踢出组
+      max-poll-records: 1           # v4 后消息都是轻事件（拆分/切块），此处留单条是保守值：
+                                    # source.docx（285MB）纯 parse+转存仍可能数分钟，一批多条有撞线风险
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
@@ -66,7 +80,16 @@ kb:
     # 窗口根修是上面 embedding.options.num-batch: 8192。依据详见 ChunkService.DEFAULT_EMBED_HARD_LIMIT
     embed-hard-limit: 1700
     image-describe:
-      enabled: true            # 图片理解总开关；false 时阶段A直通转发（模型未就绪时链路照常走通）
-      model: qwen2.5vl:7b      # VL 模型（冒烟实测单图 15~20s；显存吃紧降 3b）
-      vl-batch: 50             # 旁挂批写间隔（MinIO 对象不可追加，批次=断点粒度，挂掉最多丢一批）
-      fail-ratio: 0.3          # 图片描述失败率熔断阈值（超阈值=模型挂了，抛异常走重试链续跑）
+      enabled: true            # VL 总开关；false 时拆分消费者不插图行（total_images=0），
+                               # 文档直通推进、块内无 [图:] 描述（链路保底，模型未就绪也能走通）
+      model: qwen2.5vl:7b      # VL 模型（热跑实测单图 ~14s；显存吃紧降 3b）
+    scheduler:                 # PipelineScheduler 定时任务（回炉/拉取/完成判定/停滞重发）
+      interval: 60000          # 轮询间隔 ms；fixedDelay 语义，上轮跑完才开始计时，不并发叠加
+                               # （单轮 200 张 × ~14s ≈ 47min 属正常，瓶颈是 GPU 串行不是间隔）
+      pull-limit: 200          # 每轮原子认领张数（UPDATE ... ORDER BY file_id,image_key LIMIT）
+      stale-running: PT5M      # running 超时回炉 pending（消费者崩溃残留兜底）
+      stale-pending: PT10M     # kb_document pending 停滞阈值，超过重发拆分事件
+      stale-chunking: PT30M    # chunking 停滞阈值，超过重发 chunk 事件（判定后发送丢失/阶段B
+                               # 整链失败的自愈兜底；须大于阶段B大文档入库时长，防误重发）
+      fail-ratio: 0.3          # failed_final 占比阈值：≤ 降级入库(degraded)，> 文档 failed 不入库
+      max-fail-count: 3        # fail_count 达此值 → failed_final 终态，不再拉取

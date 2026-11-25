@@ -26,9 +26,9 @@ public class KbKafkaProducer {
         this.objectMapper = objectMapper;
     }
 
-    /** 发布文档入库任务（上传完成后调用）。 */
-    public void sendDocIngest(DocIngestTask task) {
-        send(KbKafkaConfig.DOC_INGEST_TOPIC, task);
+    /** 发布文档拆分事件（上传接口调用；消费端见 DocSplitConsumer）。 */
+    public void sendDocImage(DocIngestTask task) {
+        send(KbKafkaConfig.DOC_IMAGE_TOPIC, task);
     }
 
     /** 发布切块入库任务（图片理解完成后调用）。 */
@@ -54,9 +54,9 @@ public class KbKafkaProducer {
                 });
     }
 
-    public void sendDocIngest(List<DocIngestTask> tasks) {
+    public void sendDocImage(List<DocIngestTask> tasks) {
         for(DocIngestTask task:tasks){
-            sendDocIngest(task);
+            sendDocImage(task);
         }
     }
 }

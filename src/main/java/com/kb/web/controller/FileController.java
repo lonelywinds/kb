@@ -2,11 +2,12 @@ package com.kb.web.controller;
 
 import com.kb.config.kafka.DocIngestTask;
 import com.kb.config.kafka.KbKafkaProducer;
-import com.kb.web.service.DocIngestService;
+import com.kb.repo.DocStatus;
+import com.kb.repo.KbDocument;
+import com.kb.repo.KbDocumentRepository;
 import com.kb.web.service.MinioStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -23,9 +25,9 @@ import java.util.Map;
  * 文件上传/列表 API（kb web 服务）。
  *
  * POST /api/files   多文件上传（multipart，单文件上限见 application.yml）——
- *                   上传即发 kb-doc-ingest 任务；旁挂（vl_results.jsonl 等）由
- *                   阶段A消费者现算生成，本接口不接收旁挂（手动灌旧旁挂会被
- *                   断点续算误认为已算结果，属于数据污染）。
+ *                   只做三件事：MinIO 存文件、INSERT kb_document(pending)、发 kb-doc-image
+ *                   拆分事件。图级 VL 推进由 PipelineScheduler 按 DB 状态机驱动
+ *                   （设计见 docs/图级摄取管道设计.md 第三章），本接口不碰文档内容。
  * GET  /api/files   全量列表（含预签名下载 URL，过滤管道内部对象）
  *
  * 练手扩展点：DELETE /api/files/{object}（删除）、按前缀过滤、分页。
@@ -37,6 +39,7 @@ import java.util.Map;
 public class FileController {
     private final MinioStorageService storage;
     private final KbKafkaProducer kbKafkaProducer;
+    private final KbDocumentRepository docRepo;
 
 
     @PostMapping
@@ -46,13 +49,15 @@ public class FileController {
         }
         try {
             List<DocIngestTask> tasks = new ArrayList<>();
+            LocalDateTime now = LocalDateTime.now();
             for (MultipartFile f : files) {
                 if (f.isEmpty()) continue;
                 String fileId = storage.upload(f.getOriginalFilename(), f.getSize(), f.getInputStream());
+                docRepo.save(KbDocument.pending(fileId, f.getOriginalFilename(), now));
                 tasks.add(new DocIngestTask(fileId, f.getOriginalFilename()));
             }
             if (!tasks.isEmpty()) {
-                kbKafkaProducer.sendDocIngest(tasks);
+                kbKafkaProducer.sendDocImage(tasks);
             }
             return ResponseEntity.ok(Map.of("uploaded", tasks.size()));
         } catch (IllegalStateException e) {
@@ -63,11 +68,9 @@ public class FileController {
 
     @GetMapping
     public List<MinioStorageService.FileItem> list() {
-        // 过滤管道内部对象：图片转存（{目录}/images/）与旁挂描述（固定名 jsonl）
+        // 过滤管道内部对象：图片转存（{目录}/images/）
         return storage.list().stream()
                 .filter(f -> !f.object().contains("/images/"))
-                .filter(f -> !f.name().equals(DocIngestService.OCR_SIDECAR)
-                        && !f.name().equals(DocIngestService.VL_SIDECAR))
                 .toList();
     }
 }
