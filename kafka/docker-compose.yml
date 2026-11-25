@@ -26,7 +26,10 @@ services:
       # 本地开发限内存
       KAFKA_HEAP_OPTS: -Xmx512m -Xms256m
     volumes:
-      - ./volumes/kafka:/var/lib/kafka/data
+      # 2026-11-25 根治改 named volume：此前用 ./volumes/kafka bind mount，Windows 目录级 rename 必
+      # AccessDenied，孤儿分区（删 topic 中断残留）触发启动时改名隔离 → log dir 判死 → broker 启动即退。
+      # named volume 落在 WSL2 Linux fs，rename 语义正常，删 topic/隔离操作不再炸；代价=数据不在宿主机目录，迁出需 docker cp。
+      - kafka_data:/var/lib/kafka/data
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 15s
@@ -34,6 +37,25 @@ services:
       retries: 10
       start_period: 30s
 
+  # Kafka 面板：看 topic/消费组/消息流转（重点观察 retry/dlt 链路）
+  # 容器网络内连内部监听 kb-kafka:29092（宿主机版 localhost:9092 的 advertised 名进不了容器网）
+  # 配置走挂载文件：env 覆盖在 v2.7.2 不生效、latest(3.x) schema 改版，故 pin v2.7.2（2026-11-25 排障结论）
+  console:
+    container_name: kb-kafka-console
+    image: redpandadata/console:v2.7.2
+    ports:
+      - "8085:8080"             # 宿主机 8080 归 Boot 应用，面板走 8085
+    volumes:
+      - ./console.yaml:/etc/console/console.yaml
+    command: ["--config.filepath=/etc/console/console.yaml"]
+    restart: unless-stopped    # kafka 未就绪时面板会先退出，靠 docker 自动拉起直到连通
+    depends_on:
+      kafka:
+        condition: service_healthy
+
 networks:
   default:
     name: kafka
+
+volumes:
+  kafka_data:
