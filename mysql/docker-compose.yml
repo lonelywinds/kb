@@ -3,14 +3,15 @@
 # 背景：kb_image / kb_document 两张状态表是"DB as queue + 轮询 worker"的真相源
 # （设计见 docs/图级摄取管道设计.md 第四章）。此前"MySQL 不引入"的决议由本场景触发作废。
 #
-# 端口 3306 直用（本机无其他 MySQL 占用）；生产换 tag 固定版本 + 账密走环境变量注入，
-# 不落 git（练手本地显式写出方便起容器）
+# 端口映射 3307→3306：本机 3306 被原生 mysqld Windows 服务占用（2026-11-25 实测），
+# 容器避开走 3307（application.yml datasource 同步）；生产换 tag 固定版本 + 账密走
+# 环境变量注入，不落 git（练手本地显式写出方便起容器）
 services:
   mysql:
     container_name: kb-mysql
     image: mysql:8.4
     ports:
-      - "3306:3306"
+      - "3307:3306"
     environment:
       MYSQL_ROOT_PASSWORD: kb-mysql-2026
       MYSQL_DATABASE: kb

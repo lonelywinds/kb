@@ -7,7 +7,7 @@
 # web 服务本就该 fail-fast，不再为已退役的 CLI 子命令保留懒加载。
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/kb    # kb-mysql 容器（mysql/docker-compose.yml）
+    url: jdbc:mysql://localhost:3307/kb    # kb-mysql 容器（mysql/docker-compose.yml；3306 被本机原生 mysqld 占用，容器映射 3307→3306）
     username: kb
     password: kb-mysql-2026
   jpa:
