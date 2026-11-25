@@ -3,11 +3,17 @@ package com.kb.web.service;
 import com.kb.config.minio.MinioProperties;
 import io.minio.BucketExistsArgs;
 import io.minio.GetPresignedObjectUrlArgs;
+import io.minio.GetObjectArgs;
+import io.minio.GetObjectResponse;
 import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.StatObjectArgs;
+import io.minio.StatObjectResponse;
 import io.minio.Result;
+import io.minio.errors.ErrorResponseException;
+import io.minio.messages.ErrorResponse;
 import io.minio.messages.Item;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -187,6 +193,108 @@ class MinioStorageServiceTest {
             assertThatThrownBy(() -> service.presignGet("any/object"))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("预签名失败");
+        }
+    }
+
+    @Nested
+    @DisplayName("get（按 fileId 取文件）")
+    class Get {
+
+        @Test
+        @DisplayName("带前缀对象名：返回元数据（size/类型/尾段文件名）与内容流，走配置的桶")
+        void get_withPrefix_returnsMetadataAndStream() throws Exception {
+            StatObjectResponse stat = mock(StatObjectResponse.class);
+            when(stat.size()).thenReturn(2048L);
+            when(stat.contentType()).thenReturn("application/pdf");
+            when(client.statObject(any(StatObjectArgs.class))).thenReturn(stat);
+            GetObjectResponse stream = mock(GetObjectResponse.class);
+            when(client.getObject(any(GetObjectArgs.class))).thenReturn(stream);
+
+            MinioStorageService.DownloadedFile file =
+                    service.get("2026-11-24/abcd1234/手册.pdf");
+
+            assertThat(file.fileId()).isEqualTo("2026-11-24/abcd1234/手册.pdf");
+            assertThat(file.filename()).isEqualTo("手册.pdf");
+            assertThat(file.size()).isEqualTo(2048L);
+            assertThat(file.contentType()).isEqualTo("application/pdf");
+            assertThat(file.stream()).isSameAs(stream);
+
+            ArgumentCaptor<GetObjectArgs> captor = ArgumentCaptor.forClass(GetObjectArgs.class);
+            verify(client).getObject(captor.capture());
+            assertThat(captor.getValue().bucket()).isEqualTo("kb-uploads");
+        }
+
+        @Test
+        @DisplayName("无目录前缀的对象名：filename = fileId 本身")
+        void get_objectWithoutPrefix_usesFullName() throws Exception {
+            when(client.statObject(any(StatObjectArgs.class))).thenReturn(mock(StatObjectResponse.class));
+            when(client.getObject(any(GetObjectArgs.class))).thenReturn(mock(GetObjectResponse.class));
+
+            assertThat(service.get("root.txt").filename()).isEqualTo("root.txt");
+        }
+
+        @Test
+        @DisplayName("对象不存在/minio 异常 → 包装为 IllegalStateException(获取文件失败) 且带 fileId")
+        void getFails_wrapsAsIllegalStateWithFileId() throws Exception {
+            when(client.statObject(any(StatObjectArgs.class)))
+                    .thenThrow(new RuntimeException("Object does not exist"));
+
+            assertThatThrownBy(() -> service.get("2026-11-24/abcd1234/没了.pdf"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("获取文件失败")
+                    .hasMessageContaining("2026-11-24/abcd1234/没了.pdf")
+                    .hasMessageContaining("Object does not exist");
+        }
+    }
+
+    @Nested
+    @DisplayName("旁挂支持：uploadAs 与 getOptional")
+    class SidecarSupport {
+
+        @Test
+        @DisplayName("uploadAs：指定对象名直传（旁挂固定名），桶正确")
+        void uploadAs_usesGivenObjectName() throws Exception {
+            when(client.putObject(any(PutObjectArgs.class))).thenReturn(null);
+
+            service.uploadAs("2026-11-24/abcd1234/ocr_results.jsonl", 10L,
+                    new ByteArrayInputStream("{\"a\":1}".getBytes(StandardCharsets.UTF_8)));
+
+            ArgumentCaptor<PutObjectArgs> captor = ArgumentCaptor.forClass(PutObjectArgs.class);
+            verify(client).putObject(captor.capture());
+            assertThat(captor.getValue().object()).isEqualTo("2026-11-24/abcd1234/ocr_results.jsonl");
+            assertThat(captor.getValue().bucket()).isEqualTo("kb-uploads");
+        }
+
+        @Test
+        @DisplayName("getOptional：NoSuchKey → empty（旁挂缺失是常态，不炸）")
+        void getOptional_noSuchKey_returnsEmpty() throws Exception {
+            ErrorResponse err = mock(ErrorResponse.class);
+            when(err.code()).thenReturn("NoSuchKey");
+            ErrorResponseException ex = mock(ErrorResponseException.class);
+            when(ex.errorResponse()).thenReturn(err);
+            when(client.getObject(any(GetObjectArgs.class))).thenThrow(ex);
+
+            assertThat(service.getOptional("d/ocr_results.jsonl")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("getOptional：对象存在 → Optional.of(流)")
+        void getOptional_present_returnsStream() throws Exception {
+            GetObjectResponse stream = mock(GetObjectResponse.class);
+            when(client.getObject(any(GetObjectArgs.class))).thenReturn(stream);
+
+            assertThat(service.getOptional("d/vl_results.jsonl")).contains(stream);
+        }
+
+        @Test
+        @DisplayName("getOptional：其他异常仍包装为 IllegalStateException")
+        void getOptional_otherError_wrapsAsIllegalState() throws Exception {
+            when(client.getObject(any(GetObjectArgs.class))).thenThrow(new RuntimeException("io error"));
+
+            assertThatThrownBy(() -> service.getOptional("d/ocr_results.jsonl"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("获取对象失败")
+                    .hasMessageContaining("io error");
         }
     }
 }
