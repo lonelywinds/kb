@@ -21,10 +21,19 @@ import org.springframework.kafka.config.TopicBuilder;
 @Configuration
 public class KbKafkaConfig {
 
+    /** 阶段A：图片理解（ImageDescribeConsumer 消费，完成转投 DOC_CHUNK_TOPIC）。 */
     public static final String DOC_INGEST_TOPIC = "kb-doc-ingest";
+
+    /** 阶段B：切块入库（KbKafkaConsumer 消费）。两段各自独立 retry×4→dlt 链。 */
+    public static final String DOC_CHUNK_TOPIC = "kb-doc-chunk";
 
     @Bean
     public NewTopic docIngestTopic() {
         return TopicBuilder.name(DOC_INGEST_TOPIC).partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic docChunkTopic() {
+        return TopicBuilder.name(DOC_CHUNK_TOPIC).partitions(1).replicas(1).build();
     }
 }

@@ -6,6 +6,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 /**
  * Kafka 消息发布：包装 Boot 自动装配的 KafkaTemplate，向上层屏蔽 topic 常量与序列化。
  *
@@ -26,20 +28,35 @@ public class KbKafkaProducer {
 
     /** 发布文档入库任务（上传完成后调用）。 */
     public void sendDocIngest(DocIngestTask task) {
+        send(KbKafkaConfig.DOC_INGEST_TOPIC, task);
+    }
+
+    /** 发布切块入库任务（图片理解完成后调用）。 */
+    public void sendDocChunk(DocIngestTask task) {
+        send(KbKafkaConfig.DOC_CHUNK_TOPIC, task);
+    }
+
+    private void send(String topic, DocIngestTask task) {
         String json;
         try {
             json = objectMapper.writeValueAsString(task);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("任务序列化失败: " + task, e);
         }
-        kafkaTemplate.send(KbKafkaConfig.DOC_INGEST_TOPIC, task.object(), json)
+        kafkaTemplate.send(topic, task.object(), json)
                 .whenComplete((result, ex) -> {
                     if (ex != null) {
                         log.error("发送失败: {}", json, ex);
                     } else {
                         var meta = result.getRecordMetadata();
-                        log.info("已发送 {} → partition-{} offset-{}", json, meta.partition(), meta.offset());
+                        log.info("已发送 {} → {} partition-{} offset-{}", json, topic, meta.partition(), meta.offset());
                     }
                 });
+    }
+
+    public void sendDocIngest(List<DocIngestTask> tasks) {
+        for(DocIngestTask task:tasks){
+            sendDocIngest(task);
+        }
     }
 }

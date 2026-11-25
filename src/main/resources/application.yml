@@ -1,8 +1,11 @@
+# lazy-initialization 已摘除（2026-11-25）：全局懒加载会饿死 Kafka 监听链——
+# @KafkaListener 挂在懒 bean 上，容器刷新期注解不被发现，监听容器不启动、
+# 消费组不注册、retry/dlt topic 不创建，消息堆死无人消费（当日实操复盘）。
+# 注意：勿留空的 main: 键——空键被展平成 spring.main="" 属性，绑定直接炸
+# （Failed to bind properties under 'spring.main'，当日踩坑）。
+# 代价：启动即连 Milvus（initialize-schema 建表），Milvus 没起会启动失败——
+# web 服务本就该 fail-fast，不再为已退役的 CLI 子命令保留懒加载。
 spring:
-  main:
-    # web/CLI 模式由 Main 按子命令裁决，此处不再配置 web-application-type
-    # AI beans 首次使用才初始化，跑 parse/chunk 时即使 Ollama/Milvus 没开也不报错
-    lazy-initialization: true
   kafka:
     bootstrap-servers: localhost:9092
     producer:
@@ -27,8 +30,8 @@ spring:
         multiplier: 2
   servlet:
     multipart:
-      max-file-size: 200MB
-      max-request-size: 200MB
+      max-file-size: 500MB
+      max-request-size: 500MB
   ai:
     ollama:
       base-url: http://localhost:11434
@@ -39,6 +42,12 @@ spring:
       embedding:
         options:
           model: bge-m3
+          # ollama 对 embedding 模型默认强制 num_batch=2048（llm.DefaultEmbeddingNumBatch，
+          # 硬编码覆盖 Modelfile/请求值，唯一出口=请求显式带 num_batch）——2048 是 llama-server
+          # 的物理 batch(-b/-ub)，embedding 单次前向必须整体放进一个 batch，超窗即拒/截断。
+          # 显式 8192 与模型真窗口（GGUF bert.context_length=8192）对齐，嵌入不再被静默截断
+          # （2026-11-25 实测：2233/8003/3369 tok 输入 server_tok 全额计数，无 options 时 413/截断）
+          num-batch: 8192
     vectorstore:
       milvus:
         collection-name: kb_chunks_springai   # 与 LangChain4j 的 kb_chunks 并存，对比用
@@ -47,7 +56,17 @@ spring:
 
 kb:
   minio:
-    endpoint: http://127.0.0.1:9000
-    access-key: minioadmin
-    secret-key: minioadmin
+    # 独立 kb-minio 容器（minio/docker-compose.yml）：文件存储与 Milvus 内部对象存储分离
+    endpoint: http://127.0.0.1:9002
+    access-key: kbminio
+    secret-key: kb-minio-2026
     bucket: kb-uploads
+  pipeline:
+    # 嵌入硬上限（字符）：防炸保险丝（纯中文 1 字 1 token，1700 留 17% 裕量），不是窗口适配——
+    # 窗口根修是上面 embedding.options.num-batch: 8192。依据详见 ChunkService.DEFAULT_EMBED_HARD_LIMIT
+    embed-hard-limit: 1700
+    image-describe:
+      enabled: true            # 图片理解总开关；false 时阶段A直通转发（模型未就绪时链路照常走通）
+      model: qwen2.5vl:7b      # VL 模型（冒烟实测单图 15~20s；显存吃紧降 3b）
+      vl-batch: 50             # 旁挂批写间隔（MinIO 对象不可追加，批次=断点粒度，挂掉最多丢一批）
+      fail-ratio: 0.3          # 图片描述失败率熔断阈值（超阈值=模型挂了，抛异常走重试链续跑）
