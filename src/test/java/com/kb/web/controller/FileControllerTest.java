@@ -19,7 +19,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -116,40 +115,26 @@ class FileControllerTest {
     }
 
     @Test
-    @DisplayName("POST 带旁挂：ocr/vl jsonl 存第一个主文档同 uuid 目录固定名，且不发入库任务")
-    void upload_sidecarsStoredWithFirstDoc_noTask() throws Exception {
+    @DisplayName("上传接口不接收旁挂 part：即使请求里塞了旁挂字段也按普通上传处理（旁挂由阶段A现算）")
+    void upload_rejectsNoSidecarFields_uploadAsNeverCalled() throws Exception {
         when(storage.upload(anyString(), anyLong(), any()))
                 .thenReturn("2026-11-24/abcd1234/a.docx");
 
         mvc.perform(multipart("/api/files")
                         .file(part("a.docx", "AAA".getBytes()))
                         .file(part("ocrResults", "ocr_results.jsonl",
-                                "{\"image\":\"x.png\",\"text\":\"描述\"}".getBytes()))
+                                "{\"image\":\"x.png\",\"text\":\"旧数据\"}".getBytes()))
                         .file(part("vlResults", "vl_results.jsonl",
-                                "{\"image\":\"x.png\",\"desc\":\"VL描述\"}".getBytes())))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.uploaded").value(1));
+                                "{\"image\":\"x.png\",\"desc\":\"旧数据\"}".getBytes())))
+                .andExpect(status().isOk());
 
-        verify(storage).uploadAs(eq("2026-11-24/abcd1234/ocr_results.jsonl"), anyLong(), any());
-        verify(storage).uploadAs(eq("2026-11-24/abcd1234/vl_results.jsonl"), anyLong(), any());
+        // 手动灌旧旁挂会被断点续算误认为已算结果——接口层直接无视这两个 part
+        verify(storage, never()).uploadAs(anyString(), anyLong(), any());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<DocIngestTask>> captor = ArgumentCaptor.forClass(List.class);
         verify(producer).sendDocIngest(captor.capture());
-        assertThat(captor.getValue()).hasSize(1); // 旁挂不发任务
-    }
-
-    @Test
-    @DisplayName("POST 无旁挂 part：uploadAs 从不调用，行为与旧版一致")
-    void upload_noSidecars_uploadAsNeverCalled() throws Exception {
-        when(storage.upload(anyString(), anyLong(), any()))
-                .thenReturn("2026-11-24/abcd1234/a.docx");
-
-        mvc.perform(multipart("/api/files")
-                        .file(part("a.docx", "AAA".getBytes())))
-                .andExpect(status().isOk());
-
-        verify(storage, never()).uploadAs(anyString(), anyLong(), any());
+        assertThat(captor.getValue()).hasSize(1);
     }
 
     @Test
