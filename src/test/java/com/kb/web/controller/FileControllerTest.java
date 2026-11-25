@@ -4,7 +4,7 @@ import com.kb.config.kafka.DocIngestTask;
 import com.kb.config.kafka.KbKafkaProducer;
 import com.kb.repo.DocStatus;
 import com.kb.repo.KbDocumentRepository;
-import com.kb.web.service.MinioStorageService;
+import com.kb.storage.MinioStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

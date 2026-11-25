@@ -6,7 +6,7 @@ import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
 import com.kb.repo.KbImage;
 import com.kb.repo.KbImageRepository;
-import com.kb.web.service.MinioStorageService;
+import com.kb.storage.MinioStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;

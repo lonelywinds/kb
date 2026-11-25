@@ -1,4 +1,4 @@
-package com.kb.web.service;
+package com.kb.storage;
 
 import com.kb.config.minio.MinioProperties;
 import io.minio.BucketExistsArgs;

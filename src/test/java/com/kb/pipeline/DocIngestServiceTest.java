@@ -6,7 +6,7 @@ import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
 import com.kb.repo.KbImage;
 import com.kb.repo.KbImageRepository;
-import com.kb.web.service.MinioStorageService;
+import com.kb.storage.MinioStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

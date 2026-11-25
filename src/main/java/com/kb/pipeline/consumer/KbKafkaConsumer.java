@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kb.config.kafka.DocIngestTask;
 import com.kb.config.kafka.KbKafkaConfig;
 import com.kb.pipeline.DocIngestService;
-import com.kb.web.service.MinioStorageService;
+import com.kb.storage.MinioStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;

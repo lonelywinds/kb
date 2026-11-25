@@ -12,7 +12,7 @@ import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
 import com.kb.repo.KbImage;
 import com.kb.repo.KbImageRepository;
-import com.kb.web.service.MinioStorageService;
+import com.kb.storage.MinioStorageService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;

@@ -5,7 +5,7 @@ import com.kb.config.kafka.KbKafkaProducer;
 import com.kb.repo.DocStatus;
 import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
-import com.kb.web.service.MinioStorageService;
+import com.kb.storage.MinioStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
