@@ -1,0 +1,42 @@
+# kb 独立 MinIO：文件存储与 Milvus 内部对象存储分离（2026-11-25 从 milvus-minio 切出）
+#
+# 背景：此前 kb-uploads 桶建在 milvus-minio 肚子里（搭便车），文件数据与向量库数据
+# 生命周期/备份/权限混居。生产目标态=实例级隔离：文件存储独立部署、独立账密。
+#
+# 端口错开 milvus-minio 的 9000/9001：S3 API=9002，Web 控制台=9003（http://localhost:9003）
+# 生产换 tag 固定版本 + 账密走环境变量/Vault 注入，不落 git（练手本地显式写出方便起容器）
+services:
+  minio:
+    container_name: kb-minio
+    # 官方 minio/minio 镜像 2025 年起对部分地区限制下载（镜像源同步 deny），
+    # 用本地构建版（构建脚本见 milvus/minio-build/Dockerfile，docker build -t 见该目录说明）
+    image: minio:RELEASE.2025-07-23T15-54-02Z-local
+    command: server /data --console-address ":9003"
+    ports:
+      - "9002:9000"             # S3 API（application.yml kb.minio.endpoint 指这里）
+      - "9003:9003"             # MinIO 自带 Web 控制台（--console-address 指定容器内也是 9003）
+    environment:
+      MINIO_ROOT_USER: kbminio
+      MINIO_ROOT_PASSWORD: kb-minio-2026
+    volumes:
+      # named volume：数据落 WSL2 Linux fs，勿用 Windows bind mount（同 Kafka 的 rename 坑教训）
+      - minio_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - default
+      - milvus          # 跨 compose：milvus-standalone 经容器网直连 kb-minio:9000（MINIO_ADDRESS）
+
+networks:
+  default:
+    name: kb-minio
+  milvus:
+    external: true      # 由 milvus/docker-compose.yml 声明（networks.default.name: milvus）
+
+volumes:
+  minio_data:
