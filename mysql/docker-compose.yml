@@ -1,0 +1,34 @@
+# kb 独立 MySQL：图级摄取管道的状态机存储（2026-11-25 随 v4 设计引入）
+#
+# 背景：kb_image / kb_document 两张状态表是"DB as queue + 轮询 worker"的真相源
+# （设计见 docs/图级摄取管道设计.md 第四章）。此前"MySQL 不引入"的决议由本场景触发作废。
+#
+# 端口 3306 直用（本机无其他 MySQL 占用）；生产换 tag 固定版本 + 账密走环境变量注入，
+# 不落 git（练手本地显式写出方便起容器）
+services:
+  mysql:
+    container_name: kb-mysql
+    image: mysql:8.4
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: kb-mysql-2026
+      MYSQL_DATABASE: kb
+      MYSQL_USER: kb
+      MYSQL_PASSWORD: kb-mysql-2026
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      # named volume：数据落 WSL2 Linux fs，勿用 Windows bind mount（同 Kafka 的 rename 坑教训）
+      - mysql_data:/var/lib/mysql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-ukb", "-pkb-mysql-2026"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  mysql_data:
