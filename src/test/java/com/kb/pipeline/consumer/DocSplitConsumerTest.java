@@ -185,4 +185,54 @@ class DocSplitConsumerTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("kb_document 缺行");
     }
+
+    @Test
+    @DisplayName("文档流 close 失败（IOException）→ 转 IllegalStateException 走重试链，不静默吞")
+    void split_streamCloseFails_throwsForRetry() throws Exception {
+        when(storage.get(FILE_ID)).thenReturn(new MinioStorageService.DownloadedFile(
+                FILE_ID, "x.docx", 1L, "application/octet-stream",
+                new java.io.InputStream() {
+                    @Override public int read() {
+                        return -1;
+                    }
+                    @Override public void close() throws java.io.IOException {
+                        throw new java.io.IOException("conn reset on close");
+                    }
+                }));
+        when(parseService.parse(any(), any())).thenReturn(new ParseService.ParseResult(
+                List.of(), Map.of()));
+
+        assertThatThrownBy(this::onMessage)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("文档流关闭失败");
+    }
+
+    @Test
+    @DisplayName("坏消息（非 JSON）：解析失败记日志跳过，不触碰 storage/repo，不抛")
+    void onDocImage_badMessage_skipped() {
+        consumer.onDocImage("{not valid json"); // 不抛即过（跳过语义）
+
+        verify(storage, never()).get(any());
+        verify(imageRepo, never()).saveAll(anyList());
+    }
+
+    @Test
+    @DisplayName("object 无斜杠（裸文件名）：dirOf 空目录，转存 key 不加前缀")
+    void split_bareObject_noDirPrefix() throws Exception {
+        String bare = "x.docx";
+        KbDocument bareDoc = KbDocument.pending(bare, "x.docx", LocalDateTime.now());
+        when(docRepo.findById(bare)).thenReturn(Optional.of(bareDoc));
+        when(storage.get(bare)).thenReturn(new MinioStorageService.DownloadedFile(
+                bare, "x.docx", 1L, "application/octet-stream",
+                new ByteArrayInputStream(new byte[0])));
+        when(parseService.parse(any(), any())).thenReturn(new ParseService.ParseResult(
+                List.of(new DocNode(0, "image", null, "", "images/img_00000_a.png")),
+                Map.of("images/img_00000_a.png", PNG)));
+
+        consumer.onDocImage("{\"object\":\"" + bare + "\",\"filename\":\"x.docx\"}");
+
+        // key = "" + image_key，无目录段
+        verify(storage).uploadAs(eq("images/img_00000_a.png"), anyLong(), any());
+        assertThat(bareDoc.getStatus()).isEqualTo(DocStatus.INGESTING);
+    }
 }

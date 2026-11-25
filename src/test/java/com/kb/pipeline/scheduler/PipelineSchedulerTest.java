@@ -380,4 +380,144 @@ class PipelineSchedulerTest {
 
         verify(producer, never()).sendDocChunk(any(DocIngestTask.class));
     }
+
+    // ---- 边界补测：重试短路 / ratio 等值点 / truncate / 裸 fileId / IO 中断 / tick 隔离 / mime 矩阵 ----
+
+    @Test
+    @DisplayName("describeWithRetry 第一次成功：VL 只调一次（重试逻辑短路）")
+    void pull_firstCallSuccess_singleVlCall() {
+        KbImage img = running(0);
+        claimOf(List.of(img));
+        minioHasImage();
+        when(vlService.describe(any(), anyString())).thenReturn("一次就成了");
+
+        sched.pullAndProcess();
+
+        assertThat(img.getStatus()).isEqualTo(ImageStatus.DONE);
+        assertThat(img.getVlDesc()).isEqualTo("一次就成了");
+        verify(vlService, org.mockito.Mockito.times(1)).describe(any(), anyString());
+    }
+
+    @Test
+    @DisplayName("describeWithRetry 第一次异常：内部消化重试，第二次成功 → done（异常不外泄）")
+    void pull_firstThrows_secondSucceeds_done() {
+        KbImage img = running(0);
+        claimOf(List.of(img));
+        minioHasImage();
+        when(vlService.describe(any(), anyString()))
+                .thenThrow(new ResourceAccessException("transient blip"))
+                .thenReturn("第二次成了");
+
+        sched.pullAndProcess();
+
+        assertThat(img.getStatus()).isEqualTo(ImageStatus.DONE);
+        assertThat(img.getVlDesc()).isEqualTo("第二次成了");
+        assertThat(img.getError()).isNull();
+        verify(vlService, org.mockito.Mockito.times(2)).describe(any(), anyString());
+    }
+
+    @Test
+    @DisplayName("fail-ratio 等值边界：3/10 恰等于 0.3（判定是『大于』而非『大于等于』）→ chunking")
+    void finalize_ratioExactlyEqual_chunking() {
+        KbDocument doc = ingestingDoc(10);
+        ingestingDocs = List.of(doc);
+        statRows(row(FILE_ID, "DONE", 7), row(FILE_ID, "FAILED_FINAL", 3)); // 3 == 10*0.3
+
+        sched.finalizeDocuments();
+
+        assertThat(doc.getStatus()).isEqualTo(DocStatus.CHUNKING);
+        verify(producer).sendDocChunk(any(DocIngestTask.class));
+        assertThat(doc.getFailedImages()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("A 类 error 超 512 字符：truncate 到 512（error 列 varchar(512) 上限）")
+    void markFailed_truncatesLongError() {
+        KbImage img = running(0);
+        claimOf(List.of(img));
+        minioHasImage();
+        when(vlService.describe(any(), anyString())).thenThrow(new RuntimeException("x".repeat(600)));
+
+        sched.pullAndProcess();
+
+        assertThat(img.getError()).hasSize(512);
+    }
+
+    @Test
+    @DisplayName("fileId 无斜杠（裸文件名）：取图 key 不加目录前缀")
+    void pull_bareFileId_noDirPrefix() {
+        KbImage img = KbImage.pending("x.docx", KEY, LocalDateTime.now());
+        img.setStatus(ImageStatus.RUNNING);
+        img.setWorkerToken("tok");
+        claimOf(List.of(img));
+        when(storage.getOptional(KEY)).thenReturn(
+                Optional.of(new ByteArrayInputStream(new byte[]{1})));
+        when(vlService.describe(any(), anyString())).thenReturn("d");
+
+        sched.pullAndProcess();
+
+        verify(storage).getOptional(KEY); // 而非 "/images/..."
+        assertThat(img.getStatus()).isEqualTo(ImageStatus.DONE);
+    }
+
+    @Test
+    @DisplayName("MinIO 读流中断 IOException：判 A 重派（读中断≠确定性缺失）")
+    void pull_ioException_markedFailed() throws Exception {
+        KbImage img = running(0);
+        claimOf(List.of(img));
+        InputStream bad = new java.io.InputStream() {
+            @Override public int read() {
+                return -1;
+            }
+            @Override public byte[] readAllBytes() throws java.io.IOException {
+                throw new java.io.IOException("stream aborted");
+            }
+        };
+        when(storage.getOptional(DIR + KEY)).thenReturn(Optional.of(bad));
+
+        sched.pullAndProcess();
+
+        assertThat(img.getStatus()).isEqualTo(ImageStatus.FAILED);
+        assertThat(img.getError()).contains("minio get io");
+    }
+
+    @Test
+    @DisplayName("tick 单步炸不拖垮同轮：回炉抛异常后拉取/判定/重发三步照常执行")
+    void tick_stepThrows_othersStillRun() {
+        when(imageRepo.reviveStaleRunning(any())).thenThrow(new RuntimeException("db down"));
+        when(imageRepo.claimBatch(anyString(), anyInt(), anyInt())).thenReturn(0);
+
+        sched.tick(); // 不外抛
+
+        verify(imageRepo).claimBatch(anyString(), anyInt(), anyInt());            // 拉取照常
+        verify(docRepo).findByStatus(DocStatus.INGESTING);                        // 判定照常
+        verify(docRepo).findByStatusAndUpdatedAtBefore(eq(DocStatus.PENDING), any()); // 重发照常
+    }
+
+    @Test
+    @DisplayName("tick 拉取步骤炸：判定与重发仍执行（步骤间互不拖累）")
+    void tick_pullThrows_finalizeAndRedispatchStillRun() {
+        when(imageRepo.claimBatch(anyString(), anyInt(), anyInt()))
+                .thenThrow(new RuntimeException("claim db down"));
+
+        sched.tick();
+
+        verify(docRepo).findByStatus(DocStatus.INGESTING);
+        verify(docRepo).findByStatusAndUpdatedAtBefore(eq(DocStatus.CHUNKING), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "img_00000_a.jpg,image/jpeg",
+            "img_00000_a.jpeg,image/jpeg",
+            "IMG_00000_A.JPG,image/jpeg",
+            "img_00000_a.gif,image/gif",
+            "img_00000_a.bmp,image/bmp",
+            "img_00000_a.png,image/png",
+            "img_00000_a.webp,image/png", // 非白名单后缀默认 png
+            "img_00000,image/png"})
+    @DisplayName("mimeOf 后缀矩阵：jpg/jpeg（含大写）/gif/bmp 有映射，其余默认 png")
+    void mimeOf_matrix(String key, String expected) {
+        assertThat(PipelineScheduler.mimeOf(key)).isEqualTo(expected);
+    }
 }
