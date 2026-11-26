@@ -1,0 +1,82 @@
+package com.kb.web.service;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+/**
+ * 检索/RAG 编排（下游"查"域入口，摄取管道的知识库价值出口）。
+ *
+ * search：向量召回 topK×倍数 → RRF 混合重排 → topK 命中（不调 LLM，快）；
+ * ask：search → context 组装（相邻合并+保险丝+来源标注）→ qwen2.5 生成，
+ *      sources = 实际进 prompt 的块（与回答引用严格一致，可独立核对）。
+ *
+ * 生成模型走 spring.ai.ollama.chat（qwen2.5:7b，8k 窗口）；
+ * context 保险丝同入库侧 embed-hard-limit 思路：物理上限防炸，不做窗口适配。
+ */
+@Slf4j
+@Service
+public class RagService {
+
+    private static final String SYSTEM_PROMPT =
+            "你是知识库问答助手。仅依据参考资料回答问题，并注明引用了哪些来源编号；"
+                    + "参考资料不足以回答时，如实回答\"知识库中没有相关内容\"，不要编造。";
+
+    private final VectorRetriever retriever;
+    private final HybridRanker ranker;
+    private final ContextAssembler assembler;
+    private final ChatClient chatClient;
+    private final int defaultTopK;
+    private final int maxTopK;
+
+    public RagService(VectorRetriever retriever, HybridRanker ranker, ContextAssembler assembler,
+                      ChatClient.Builder chatClientBuilder,
+                      @Value("${kb.search.top-k:5}") int defaultTopK,
+                      @Value("${kb.search.max-top-k:20}") int maxTopK) {
+        this.retriever = retriever;
+        this.ranker = ranker;
+        this.assembler = assembler;
+        this.chatClient = chatClientBuilder.build();
+        this.defaultTopK = defaultTopK;
+        this.maxTopK = maxTopK;
+    }
+
+    /** RAG 问答结果：answer 为 LLM 生成，sources 为实际引用的块（可独立核对）。 */
+    public record Answer(String question, String answer, List<SearchHit> sources) {
+    }
+
+    /** 纯检索：混合重排后的 topK 命中（按向量相似度降序）。 */
+    public List<SearchHit> search(String query, Integer topK) {
+        int k = clampTopK(topK);
+        List<SearchHit> hits = ranker.rerank(query, retriever.recall(query, k), k);
+        log.info("检索完成: q={} 候选={} 返回={}", query, hits.size() >= k ? ">=" + k : hits.size(), hits.size());
+        return hits;
+    }
+
+    /** RAG 问答：检索 → 组装 → 生成；空检索也照常走（LLM 据占位说明如实答无）。 */
+    public Answer ask(String question, Integer topK) {
+        List<SearchHit> hits = search(question, topK);
+        ContextAssembler.Assembled assembled = assembler.assemble(hits);
+        String userPrompt = assembled.promptContext().isEmpty()
+                ? "参考资料：（知识库中没有检索到任何相关内容）\n\n问题：" + question
+                : "参考资料：\n" + assembled.promptContext() + "\n问题：" + question;
+        String answer = chatClient.prompt()
+                .system(SYSTEM_PROMPT)
+                .user(userPrompt)
+                .call()
+                .content();
+        log.info("RAG 完成: q={} 进prompt块={} 丢弃块={}", question,
+                assembled.used().size(), assembled.dropped());
+        return new Answer(question, answer, assembled.used());
+    }
+
+    private int clampTopK(Integer topK) {
+        if (topK == null || topK < 1) {
+            return defaultTopK;
+        }
+        return Math.min(topK, maxTopK);
+    }
+}

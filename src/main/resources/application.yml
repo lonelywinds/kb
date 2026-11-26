@@ -93,3 +93,10 @@ kb:
                                # 整链失败的自愈兜底；须大于阶段B大文档入库时长，防误重发）
       fail-ratio: 0.3          # failed_final 占比阈值：≤ 降级入库(degraded)，> 文档 failed 不入库
       max-fail-count: 3        # fail_count 达此值 → failed_final 终态，不再拉取
+  search:                      # 检索/RAG（RagService 四件套，chat 用 spring.ai.ollama.chat 的 qwen2.5:7b）
+    top-k: 5                   # 默认检索条数
+    max-top-k: 20              # topK 请求参数 clamp 上限（防大值拖爆 Milvus 与 LLM 窗口）
+    similarity-threshold: 0.3  # P0 基线：向量相似度下限，低于此值不进候选（防噪声干扰 LLM）
+    recall-multiplier: 4       # 混合召回倍数：向量召回 topK×4 候选，RRF 重排后取 topK
+    rrf-k: 60                  # RRF 平滑常数（经典值；越大越尊重原始排名）
+    max-context-chars: 6000    # RAG context 拼接保险丝（qwen2.5:7b 8k 窗口，模板+问题+回答留裕量）

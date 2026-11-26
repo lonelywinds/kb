@@ -1,0 +1,13 @@
+{
+  "comment": "检索评估集（手动评估尺子）：针对 mini_images.docx 的问答对，期望检索 topK 命中含 expect_any 任一关键词的块。跑法：应用起来后 python retrieval_eval.py。命中判据=块 content+sectionPath 包含任一关键词（人工校准的近似，非语义等价）。",
+  "questions": [
+    {"q": "这个文档讲的是什么", "expect_any": ["E2E", "验证", "图片理解"]},
+    {"q": "第一节说的流程图内容是什么", "expect_any": ["流程图", "阶段A"]},
+    {"q": "图片抽取后要经过哪些处理", "expect_any": ["MinIO", "VL", "转存"]},
+    {"q": "第二节的表格图验证什么", "expect_any": ["表格"]},
+    {"q": "第三节的图是什么类型", "expect_any": ["截图"]},
+    {"q": "VL 模型怎么参与验证", "expect_any": ["VL", "并行"]},
+    {"q": "文档的标题是什么", "expect_any": ["E2E验证文档", "图片理解管道"]},
+    {"q": "第二节验证的图片是什么类型", "expect_any": ["表格"]}
+  ]
+}
