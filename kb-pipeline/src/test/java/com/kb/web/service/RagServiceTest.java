@@ -40,6 +40,7 @@ class RagServiceTest {
         assembler = mock(ContextAssembler.class);
         chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
+        when(builder.defaultOptions(any())).thenReturn(builder);
         when(builder.build()).thenReturn(chatClient);
         service = new RagService(retriever, ranker, assembler, builder, 5, 20);
     }

@@ -35,7 +35,7 @@ D:\projects\kb\
 | Maven | `D:\soft\apache-maven-3.6.3` |
 | Milvus 2.5.18 | `cd D:\projects\kb\milvus && docker compose up -d`（19530，无认证，本地存储模式） |
 | 可视化 | Milvus 内置 WebUI http://127.0.0.1:9091/webui/（attu 暂缓，见坑13） |
-| Web 上传服务 | `java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar web` → http://127.0.0.1:8080（上传到 minio kb-uploads 桶，见坑15） |
+| Web 上传服务 | `java -jar kb-pipeline/target/kb-pipeline-0.0.1-SNAPSHOT.jar web` → http://127.0.0.1:8080（上传到 minio kb-uploads 桶，见坑15） |
 | minio 对象存储 | http://127.0.0.1:9001 控制台（minioadmin/minioadmin），API :9000 |
 | Ollama | bge-m3(embedding,1024维) / qwen2.5:7b(对话) / qwen2.5vl:7b(视觉) |
 | PaddleOCR | Python 3.11.9 (pyenv)，mobile 模型 |
@@ -44,22 +44,22 @@ D:\projects\kb\
 
 ```powershell
 # 1. 解析 docx → doc.json + images/
-java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar parse D:/projects/kb/data/source.docx
+java -jar kb-pipeline/target/kb-pipeline-0.0.1-SNAPSHOT.jar parse D:/projects/kb/data/source.docx
 
 # 2. 图片批处理（OCR → 稀疏的走VL）
 python tools/ocr_batch.py && python tools/vl_batch.py
 
 # 3. 分块 → chunks.jsonl（唯一数据源头）
-java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar chunk D:/projects/kb/data/doc.json
+java -jar kb-pipeline/target/kb-pipeline-0.0.1-SNAPSHOT.jar chunk D:/projects/kb/data/doc.json
 
 # 4. 入库（幂等：先删collection全量重灌；超长块自动切1200字）
-java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar ingest D:/projects/kb/data/chunks.jsonl
+java -jar kb-pipeline/target/kb-pipeline-0.0.1-SNAPSHOT.jar ingest D:/projects/kb/data/chunks.jsonl
 
 # 5. RAG 问答
-java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar ask "你的问题"
+java -jar kb-pipeline/target/kb-pipeline-0.0.1-SNAPSHOT.jar ask "你的问题"
 
 # 6. Web 文件上传服务（minio 桶 kb-uploads，Ctrl+C 退出）
-java -jar target/kb-pipeline-0.0.1-SNAPSHOT.jar web
+java -jar kb-pipeline/target/kb-pipeline-0.0.1-SNAPSHOT.jar web
 ```
 
 ## 当天踩坑记录（按时间序）

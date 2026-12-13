@@ -6,7 +6,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
-import org.springframework.ai.ollama.api.OllamaOptions;
+import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Service;
@@ -50,7 +50,7 @@ public class VlService {
                 .text(PROMPT)
                 .media(List.of(media))
                 .build();
-        ChatResponse resp = chatModel.call(new Prompt(message, OllamaOptions.builder()
+        ChatResponse resp = chatModel.call(new Prompt(message, OllamaChatOptions.builder()
                 .model(model)
                 .temperature(0.2)
                 .numPredict(300)

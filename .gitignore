@@ -26,3 +26,8 @@ tmp_cp.txt
 .idea/
 *.iml
 .vscode/
+
+# 本地会话/浏览器 MCP 产物
+.claude/
+.playwright-mcp/
+.mcp.json.tmp

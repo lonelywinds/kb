@@ -4,234 +4,36 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
+    <!-- 聚合父：仓库根 = kb-parent（packaging=pom 不编译 src，构建件在子模块）
+         子模块：kb-pipeline（主管道+检索/RAG 服务）、kb-mcp（检索的 MCP server）
+         基础设施目录（kafka/ milvus/ minio/ mysql/ data/ tools/）属仓库，不属任何模块 -->
     <groupId>com.kb</groupId>
-    <artifactId>kb-pipeline</artifactId>
+    <artifactId>kb-parent</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <packaging>jar</packaging>
-    <name>kb-pipeline</name>
-    <description>200万字云文档 → 本地知识库流水线</description>
+    <packaging>pom</packaging>
+    <name>kb-parent</name>
+    <description>200万字云文档 → 本地知识库（父聚合）</description>
+
+    <modules>
+        <module>kb-pipeline</module>
+        <module>kb-mcp</module>
+    </modules>
 
     <properties>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <langchain4j.version>1.0.0</langchain4j.version>
-        <langchain4j-community.version>1.0.0-beta5</langchain4j-community.version>
-        <poi.version>5.3.0</poi.version>
-        <spring-ai.version>1.0.0</spring-ai.version>
-        <spring-boot.version>3.5.3</spring-boot.version>
+        <!-- 跨模块公共版本：kb-pipeline 与 kb-mcp 的 JSON 层同版对齐 -->
+        <jackson.version>2.17.2</jackson.version>
     </properties>
 
     <dependencyManagement>
         <dependencies>
-            <!-- BOM import 而非 parent：保住现有 shade 构建，不被 Boot 接管打包 -->
-            <!-- Spring AI 1.0.0 GA + Boot 3.5.3（maven central 索引核实的配对版本） -->
             <dependency>
-                <groupId>org.springframework.ai</groupId>
-                <artifactId>spring-ai-bom</artifactId>
-                <version>${spring-ai.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-dependencies</artifactId>
-                <version>${spring-boot.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-databind</artifactId>
+                <version>${jackson.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
-
-    <dependencies>
-        <!-- 文档解析 -->
-        <dependency>
-            <groupId>org.apache.poi</groupId>
-            <artifactId>poi-ooxml</artifactId>
-            <version>${poi.version}</version>
-        </dependency>
-
-        <!-- LangChain4j 核心 + Ollama (embedding: bge-m3, chat: qwen2.5, vision: qwen2.5vl) -->
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j</artifactId>
-            <version>${langchain4j.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j-ollama</artifactId>
-            <version>${langchain4j-community.version}</version>
-        </dependency>
-
-        <!-- Milvus 向量库 -->
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j-milvus</artifactId>
-            <version>${langchain4j-community.version}</version>
-        </dependency>
-
-        <!-- JSON 处理 -->
-        <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-databind</artifactId>
-            <version>2.17.2</version>
-        </dependency>
-
-        <!-- 日志：slf4j 门面 + logback 实现，版本交给 Boot BOM 统一配对
-             （显式 pin 1.5.6 曾与 BOM 仲裁的 core 1.5.18 混搭，触发 JaninoEventEvaluatorBase CNF） -->
-        <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-api</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>ch.qos.logback</groupId>
-            <artifactId>logback-classic</artifactId>
-        </dependency>
-
-        <!-- Spring AI（Boot 化并存）：starter 自动装配，模型/向量库配置在 application.yml -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-ollama</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-vector-store-milvus</artifactId>
-        </dependency>
-
-        <!-- Kafka 消息（版本交给 Boot BOM 配对，勿 pin）；broker = apache/kafka 4.0.0 容器，见 kafka/docker-compose.yml -->
-        <dependency>
-            <groupId>org.springframework.kafka</groupId>
-            <artifactId>spring-kafka</artifactId>
-        </dependency>
-
-        <!-- MySQL + JPA：图级摄取管道状态机（kb_image/kb_document 两表 = "DB as queue" 真相源），
-             设计见 docs/图级摄取管道设计.md；表结构由 schema.sql 全权管理（ddl-auto=none） -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.mysql</groupId>
-            <artifactId>mysql-connector-j</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-        <!-- 内嵌 broker 测试用（@EmbeddedKafka），仅测试期进 classpath -->
-        <dependency>
-            <groupId>org.springframework.kafka</groupId>
-            <artifactId>spring-kafka-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-
-        <!-- Web 上传服务（kb web 子命令）：MVC + minio SDK（对象存储） -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.minio</groupId>
-            <artifactId>minio</artifactId>
-            <version>8.5.17</version>
-        </dependency>
-        <!-- Lombok：@Slf4j 等注解（provided=只参与编译，不进 fat jar） -->
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <version>1.18.36</version>
-            <scope>provided</scope>
-        </dependency>
-
-        <!-- 测试：junit/assertj/mockito/spring-test 全家桶，版本统一交给 Boot BOM 配对
-             （显式 pin 与 BOM 仲裁混搭出 CNF 的教训同 slf4j 注释，不再单独 pin） -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-
-    <build>
-        <plugins>
-            <!-- compiler 必须 3.x + 显式 processor path：老版本在 JDK 21 下 Lombok 注解处理静默失效 -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.13.0</version>
-                <configuration>
-                    <annotationProcessorPaths>
-                        <path>
-                            <groupId>org.projectlombok</groupId>
-                            <artifactId>lombok</artifactId>
-                            <version>1.18.36</version>
-                        </path>
-                    </annotationProcessorPaths>
-                </configuration>
-            </plugin>
-            <!-- JaCoCo 覆盖率：80% 行覆盖门槛（check 随 test 阶段执行）。
-                 prepare-agent 默认写 argLine 属性；surefire 显式 argLine 会顶掉它，以 ${argLine} 合并引入 -->
-            <plugin>
-                <groupId>org.jacoco</groupId>
-                <artifactId>jacoco-maven-plugin</artifactId>
-                <version>0.8.12</version>
-                <executions>
-                    <execution>
-                        <goals><goal>prepare-agent</goal></goals>
-                    </execution>
-                    <execution>
-                        <id>report</id>
-                        <phase>test</phase>
-                        <goals><goal>report</goal></goals>
-                    </execution>
-                    <execution>
-                        <id>check</id>
-                        <phase>test</phase>
-                        <goals><goal>check</goal></goals>
-                        <configuration>
-                            <rules>
-                                <rule>
-                                    <element>BUNDLE</element>
-                                    <limits>
-                                        <limit>
-                                            <counter>LINE</counter>
-                                            <value>COVEREDRATIO</value>
-                                            <minimum>0.80</minimum>
-                                        </limit>
-                                    </limits>
-                                </rule>
-                            </rules>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <!-- JUnit5 必须配 surefire 3.x：Maven 3.6.3 自带的 2.12 发现不了 Jupiter 测试 -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.2.5</version>
-                <configuration>
-                    <argLine>${argLine} -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8</argLine>
-                </configuration>
-            </plugin>
-            <!-- Boot 官方 repackage（嵌套 jar 结构）替代 shade：
-                 shade 的 AppendingTransformer 裸拼接 spring.factories，某依赖末行无换行导致
-                 Boot 主 jar 的键行被焊死 → ConfigDataEnvironmentPostProcessor 等 listener 解析丢失
-                 → application.yml 永不加载（CLI 无症状，Web 模式配置全失效）。嵌套 jar 无需合并任何注册文件 -->
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-                <version>${spring-boot.version}</version>
-                <executions>
-                    <execution>
-                        <goals><goal>repackage</goal></goals>
-                        <configuration>
-                            <mainClass>com.kb.KbApplication</mainClass>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-        </plugins>
-    </build>
 </project>

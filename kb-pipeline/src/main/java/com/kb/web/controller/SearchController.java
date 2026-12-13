@@ -1,6 +1,7 @@
 package com.kb.web.controller;
 
 import com.kb.web.service.RagService;
+import com.kb.web.service.SearchHit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -8,8 +9,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
  * 知识库检索/问答 API（下游"查"域）。
@@ -33,8 +33,8 @@ public class SearchController {
         if (q == null || q.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "缺少检索词 q"));
         }
-        List<com.kb.web.service.SearchHit> hits = ragService.search(q, topK);
-        return ResponseEntity.ok(hits.stream().map(com.kb.web.service.SearchHit::toMap).toList());
+        List<SearchHit> hits = ragService.search(q, topK);
+        return ResponseEntity.ok(hits.stream().map(SearchHit::toMap).toList());
     }
 
     @GetMapping("/api/ask")

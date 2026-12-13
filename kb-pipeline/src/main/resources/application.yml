@@ -34,6 +34,10 @@ spring:
                                     # source.docx（285MB）纯 parse+转存仍可能数分钟，一批多条有撞线风险
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        max.poll.interval.ms: 7200000   # poll 间隔上限（默认 5 分钟）：阶段B 单条消息同步做完
+                                        # （拉 285MB+全量解析+切块+~3300 块嵌入）实际 20-40+ 分钟，
+                                        # 超时→消费组被踢→commit 失败→同条消息无限重投；7200s 封最坏情形
     listener:
       ack-mode: record              # 每条处理成功即提交，崩溃重投窗口缩到 1 条；上事务后 offset 随事务走，此行退位
     retry:
@@ -51,8 +55,13 @@ spring:
       base-url: http://localhost:11434
       chat:
         options:
-          model: qwen2.5:7b
+          model: qwen3.5:4b-q4_K_M   # RAG 生成（RTX4060 8G 实测：4b 3.7GB 全GPU 65t/s 与 bge-m3 共存；
+                                      # 9b-q4 6.7GB 塞不进 8G 卡，84%层落 CPU 掉到 ~5t/s+双模型互挤冷加载）
           temperature: 0.1
+          # qwen3.5 实测默认开思考（content 为空、思考吃光 num_predict）——显式窗口防超限。
+          # think 不走 yml：ThinkOption 属性绑定转不动，RagService 构造器 disableThinking() 兜住
+          num-ctx: 16384
+          keep-alive: 24h          # 全天常驻（默认5m过期卸载→每次ask冷加载）：首响=稳态
       embedding:
         options:
           model: bge-m3
@@ -62,6 +71,7 @@ spring:
           # 显式 8192 与模型真窗口（GGUF bert.context_length=8192）对齐，嵌入不再被静默截断
           # （2026-11-25 实测：2233/8003/3369 tok 输入 server_tok 全额计数，无 options 时 413/截断）
           num-batch: 8192
+          keep-alive: 24h          # 与 chat 同理：bge-m3 常驻，查询首响不付冷加载
     vectorstore:
       milvus:
         collection-name: kb_chunks_springai   # 与 LangChain4j 的 kb_chunks 并存，对比用
@@ -88,9 +98,12 @@ kb:
                                # （单轮 200 张 × ~14s ≈ 47min 属正常，瓶颈是 GPU 串行不是间隔）
       pull-limit: 200          # 每轮原子认领张数（UPDATE ... ORDER BY file_id,image_key LIMIT）
       stale-running: PT5M      # running 超时回炉 pending（消费者崩溃残留兜底）
-      stale-pending: PT10M     # kb_document pending 停滞阈值，超过重发拆分事件
-      stale-chunking: PT30M    # chunking 停滞阈值，超过重发 chunk 事件（判定后发送丢失/阶段B
-                               # 整链失败的自愈兜底；须大于阶段B大文档入库时长，防误重发）
+      stale-pending: PT30M     # kb_document pending 停滞阈值，超过重发拆分事件。source.docx 级
+                               # （285MB）拆分单条 3-10min，PT10M 会在处理中误触发重发——重拆会
+                               # 重置 kb_image 行、丢已完成 VL 描述；30min 只兜真丢失
+      stale-chunking: PT2H     # chunking 停滞阈值，超过重发 chunk 事件（判定后发送丢失/阶段B
+                               # 整链失败的自愈兜底；须大于阶段B大文档入库时长防误重发——
+                               # source.docx 级入库 20-40+min，30min 会处理中误判；2h 封最坏嵌入情形）
       fail-ratio: 0.3          # failed_final 占比阈值：≤ 降级入库(degraded)，> 文档 failed 不入库
       max-fail-count: 3        # fail_count 达此值 → failed_final 终态，不再拉取
   search:                      # 检索/RAG（RagService 四件套，chat 用 spring.ai.ollama.chat 的 qwen2.5:7b）

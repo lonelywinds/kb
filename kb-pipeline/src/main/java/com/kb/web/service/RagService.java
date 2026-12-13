@@ -2,6 +2,7 @@ package com.kb.web.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -11,10 +12,10 @@ import java.util.List;
  * 检索/RAG 编排（下游"查"域入口，摄取管道的知识库价值出口）。
  *
  * search：向量召回 topK×倍数 → RRF 混合重排 → topK 命中（不调 LLM，快）；
- * ask：search → context 组装（相邻合并+保险丝+来源标注）→ qwen2.5 生成，
+ * ask：search → context 组装（相邻合并+保险丝+来源标注）→ qwen3.5 生成，
  *      sources = 实际进 prompt 的块（与回答引用严格一致，可独立核对）。
  *
- * 生成模型走 spring.ai.ollama.chat（qwen2.5:7b，8k 窗口）；
+ * 生成模型走 spring.ai.ollama.chat（qwen3.5:4b，16k 窗口，thinking 显式关闭）；
  * context 保险丝同入库侧 embed-hard-limit 思路：物理上限防炸，不做窗口适配。
  */
 @Slf4j
@@ -39,7 +40,11 @@ public class RagService {
         this.retriever = retriever;
         this.ranker = ranker;
         this.assembler = assembler;
-        this.chatClient = chatClientBuilder.build();
+        // qwen3.5 属 thinking-capable 模型：ollama 侧不设 think 即默认开思考（实测 content 为空、
+        // 思考吃光 num_predict），此处显式关闭；model/num_ctx 走 yml 全局配置，此处只叠 think。
+        this.chatClient = chatClientBuilder
+                .defaultOptions(OllamaChatOptions.builder().disableThinking().build())
+                .build();
         this.defaultTopK = defaultTopK;
         this.maxTopK = maxTopK;
     }

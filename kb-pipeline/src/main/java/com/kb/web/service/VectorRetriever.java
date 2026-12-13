@@ -20,6 +20,7 @@ import java.util.Map;
 @Component
 public class VectorRetriever {
 
+
     private final VectorStore vectorStore;
     private final double similarityThreshold;
     private final int recallMultiplier;
