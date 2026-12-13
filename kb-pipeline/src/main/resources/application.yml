@@ -113,3 +113,10 @@ kb:
     recall-multiplier: 4       # 混合召回倍数：向量召回 topK×4 候选，RRF 重排后取 topK
     rrf-k: 60                  # RRF 平滑常数（经典值；越大越尊重原始排名）
     max-context-chars: 6000    # RAG context 拼接保险丝（qwen2.5:7b 8k 窗口，模板+问题+回答留裕量）
+    rerank:                    # cross-encoder 精排（TEI 容器 /rerank，bge-reranker-v2-m3 CPU）。
+                               # 默认关：评估判据（guard 8/8 不降 + direct/rewrite R@5≥0.9 + hard MRR
+                               # 相对基线 +15%）达标后才开；任一故障自动降级保留 RRF 序
+      enabled: false
+      base-url: http://localhost:8081
+      timeout: PT2S            # 检索链路同步调用：超时即降级，不许拖死 ask
+      candidates: 20           # 进精排的候选数（RRF 融合后取前 N 送 TEI，再截 topK）
