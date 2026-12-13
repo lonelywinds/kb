@@ -1,0 +1,464 @@
+{
+ "version": 2,
+ "generated": "2026-12-13",
+ "seed": 20261213,
+ "layers": {
+  "direct": [
+   {
+    "q": "Redis 4.0 引入的混合持久化方案中，AOF 文件在两次 RDB 快照之间是如何进行数据备份的？",
+    "layer": "direct",
+    "expect_section": "🎉2026高频Java技术场景题专题 > Redis 如果挂了怎么办？",
+    "expect_chunk": "c02545_2e7fa8",
+    "answer_key": "由 AOF 完成两次 RDB 之间的数据备份。"
+   },
+   {
+    "q": "布隆过滤器作为高速缓存层时，其查询时间复杂度是多少？",
+    "layer": "direct",
+    "expect_section": "🎉2026高频Java技术场景题专题 > 大量的手机号码被标记成骚扰电话，如何存储这些号码?",
+    "expect_chunk": "c02658_cde299-s1",
+    "answer_key": "O(k)，空间效率高，但存在误判风险。"
+   },
+   {
+    "q": "在 Redis 高可用方案对比中，主从复制加手动切换方案的典型缺点是什么？",
+    "layer": "direct",
+    "expect_section": "🎉2026高频Java技术场景题专题 > Redis 如果挂了怎么办？",
+    "expect_chunk": "c02547_2e7fc6",
+    "answer_key": "依赖人工介入，导致故障恢复时间较长。"
+   },
+   {
+    "q": "处理 1TB 搜索日志时，如何利用哈希函数将关键词分配到小文件？",
+    "layer": "direct",
+    "expect_section": "🎉2026高频Java技术场景题专题 > 如何从 1TB 的搜索日志中找出搜索量最高的 10 个关键词？",
+    "expect_chunk": "c02834_eeec8d",
+    "answer_key": "通过 hash(keyword) % 1000 计算，相同关键词落入同一文件。"
+   },
+   {
+    "q": "当 Token 被窃取时，若未采取任何防护措施，攻击者仅需执行什么操作即可实现伪造登录？",
+    "layer": "direct",
+    "expect_section": "🎉2026高频Java技术场景题专题 > 如果token被窃取了，是不是就能伪造登陆了？",
+    "expect_chunk": "c02819_52b6f5",
+    "answer_key": "裸Token无防护：直接复制Cookie即可登录。"
+   },
+   {
+    "q": "梯度累积技术如何在显存受限时提升有效批量大小？",
+    "layer": "direct",
+    "expect_section": "♨️AI大模型面试专题 > 显存优化策略篇",
+    "expect_chunk": "c01966_40b060-s1",
+    "answer_key": "将多个小批量的梯度累积后一次性更新参数，从而在有限显存下使用更大有效 batch_size。"
+   },
+   {
+    "q": "在医疗咨询场景中，ConversationKGMemory 如何利用知识图谱处理病人的症状与病史？",
+    "layer": "direct",
+    "expect_section": "♨️AI大模型面试专题 > 多轮对话中让AI保持长期记忆的8种优化方式篇",
+    "expect_chunk": "c01478_e2a3bb",
+    "answer_key": "构建包含症状、疾病及健康关联的图谱，整合多轮对话中的实体联系。"
+   },
+   {
+    "q": "GLU 线性门控单元的 FFN 块计算公式是什么？",
+    "layer": "direct",
+    "expect_section": "♨️AI大模型面试专题 > LLMs 激活函数篇",
+    "expect_chunk": "c01358_356eee",
+    "answer_key": "FFNGLU = (f(xW1) ⊗ xV)W2，其中⊗为向量外积。"
+   },
+   {
+    "q": "当大模型响应内容被标记为不安全时，代码逻辑会返回什么提示信息？",
+    "layer": "direct",
+    "expect_section": "♨️AI大模型面试专题 > 大模型（LLMs）RAG —— 关键痛点及对应解决方案",
+    "expect_chunk": "c01693_407aae-s2",
+    "answer_key": "返回‘该查询包含不安全内容，请修改后重新提问。’"
+   },
+   {
+    "q": "在中文文本分块中，正则表达式方法主要依赖哪些标点符号作为句子结束的标志？",
+    "layer": "direct",
+    "expect_section": "♨️AI大模型面试专题 > 大模型（LLMs）RAG 版面分析——文本分块面",
+    "expect_chunk": "c01567_971656",
+    "answer_key": "依赖中文句号、问号、感叹号及分号等标点符号。"
+   },
+   {
+    "q": "RMI 框架为何无法实现跨语言通信且效率较差？",
+    "layer": "direct",
+    "expect_section": "📆2026高频Java业务场景专题 > [重要]如何设计RPC框架在10万QPS下实现毫秒级的服务调用？",
+    "expect_chunk": "c03120_e5cd63",
+    "answer_key": "使用 JRMP 协议限制只能 Java 调用；原生对象序列化导致字节数组空间大、效率差。"
+   },
+   {
+    "q": "在 MyBatis 批量插入多行数据时，如何利用 foreach 标签配合 values 子句实现？",
+    "layer": "direct",
+    "expect_section": "📆2026高频Java业务场景专题 > 百万级别数据的Excel如何快速导入到数据库中",
+    "expect_chunk": "c03306_16c456-s2",
+    "answer_key": "使用 foreach 遍历集合，item 包裹值，separator 设置逗号分隔符。"
+   },
+   {
+    "q": "在搭建高并发优惠券系统时，针对 RocketMQ 延时消息最大限制的问题，采用了何种循环处理机制来确保卡券过期？",
+    "layer": "direct",
+    "expect_section": "📆2026高频Java业务场景专题 > [重要]如何从零搭建10万级 QPS 大流量、高并发优惠券系统",
+    "expect_chunk": "c02975_42db74",
+    "answer_key": "将过期消息循环发送并判断，直到卡券真正过期为止。"
+   },
+   {
+    "q": "在秒杀场景下，除了 CPU，还有哪些资源可能成为瓶颈？如何简单判断 CPU 是否构成瓶颈？",
+    "layer": "direct",
+    "expect_section": "📆2026高频Java业务场景专题 > 如何设计一个秒杀系统",
+    "expect_chunk": "c02930_9e6be6",
+    "answer_key": "其他瓶颈：内存、磁盘、网络。判断标准：QPS 极限时 CPU 使用率未超 95%。"
+   },
+   {
+    "q": "Redisson 提供的分布式延迟队列基于哪种 Redis 数据结构实现？",
+    "layer": "direct",
+    "expect_section": "📆2026高频Java业务场景专题 > [重要]电商平台中订单未支付过期如何实现自动关单？",
+    "expect_chunk": "c02906_327af5",
+    "answer_key": "基于 zset 结构实现。"
+   },
+   {
+    "q": "Kafka Producer 端为避免网络问题导致消息丢失，除了将异步发送改为同步发送外，还可以采用什么方式？",
+    "layer": "direct",
+    "expect_section": "Kafka > Kafka如何保证消息不丢失？",
+    "expect_chunk": "c00537_36960a-s1",
+    "answer_key": "添加异步回调函数来监听消息发送的结果。"
+   },
+   {
+    "q": "RDB 和 AOF 分别采用什么方式实现持久化？",
+    "layer": "direct",
+    "expect_section": "Redis > RDB 和 AOF 的实现原理以及优缺点",
+    "expect_chunk": "c00759_69840a",
+    "answer_key": "RDB 是快照方式，AOF 是命令追加方式。"
+   },
+   {
+    "q": "在三色标记法中，灰色对象代表什么状态？",
+    "layer": "direct",
+    "expect_section": "JVM > JVM中的三色标记法是什么？",
+    "expect_chunk": "c00307_8b42d9",
+    "answer_key": "已扫描但引用的其他对象尚未被扫描。"
+   },
+   {
+    "q": "MySQL 中查看死锁信息应执行哪个命令？",
+    "layer": "direct",
+    "expect_section": "Mysql > 数据库出现死锁如何排查解决",
+    "expect_chunk": "c00664_daa482",
+    "answer_key": "执行 SHOW ENGINE INNODB STATUS; 命令查看。"
+   },
+   {
+    "q": "ArrayBlockingQueue 是如何利用数组结构实现循环生产和消费的？",
+    "layer": "direct",
+    "expect_section": "Java并发编程 > 基于数组的阻塞队列 ArrayBlockingQueue 原理",
+    "expect_chunk": "c00344_d83049",
+    "answer_key": "基于数组结构，并利用数组长度限制实现循环数组。"
+   },
+   {
+    "q": "select 和 epoll 在触发阻塞唤醒时的遍历机制有何本质区别？",
+    "layer": "direct",
+    "expect_section": "IO/网络IO > select 和 epoll 的区别",
+    "expect_chunk": "c00515_e9210d",
+    "answer_key": "select 基于轮询遍历全部；epoll 仅遍历当前就绪集合。"
+   },
+   {
+    "q": "Kubernetes 的主要组件中，哪个负责将 Pod 分配到合适的节点上？",
+    "layer": "direct",
+    "expect_section": "Docker&容器化 > 什么是 Kubernetes？主要组件及其作用",
+    "expect_chunk": "c00750_7d8a48",
+    "answer_key": "Scheduler 负责把 Pod 分配到合适的节点上。"
+   }
+  ],
+  "rewrite": [
+   {
+    "q": "开启混合持久化后，AOF 负责记录的数据时间段具体是哪一段？",
+    "layer": "rewrite",
+    "expect_section": "🎉2026高频Java技术场景题专题 > Redis 如果挂了怎么办？",
+    "expect_chunk": "c02545_2e7fa8",
+    "answer_key": "由 AOF 完成两次 RDB 之间的数据备份。"
+   },
+   {
+    "q": "在推荐方案中，布隆过滤器进行快速判断的查询效率对应的时间复杂度为何？",
+    "layer": "rewrite",
+    "expect_section": "🎉2026高频Java技术场景题专题 > 大量的手机号码被标记成骚扰电话，如何存储这些号码?",
+    "expect_chunk": "c02658_cde299-s1",
+    "answer_key": "O(k)，空间效率高，但存在误判风险。"
+   },
+   {
+    "q": "如果采用主从复制并依赖人工介入进行故障恢复，Redis 方案存在什么主要劣势？",
+    "layer": "rewrite",
+    "expect_section": "🎉2026高频Java技术场景题专题 > Redis 如果挂了怎么办？",
+    "expect_chunk": "c02547_2e7fc6",
+    "answer_key": "依赖人工介入，导致故障恢复时间较长。"
+   },
+   {
+    "q": "在海量日志分析中，基于哈希映射的分块策略是如何分配数据的？",
+    "layer": "rewrite",
+    "expect_section": "🎉2026高频Java技术场景题专题 > 如何从 1TB 的搜索日志中找出搜索量最高的 10 个关键词？",
+    "expect_chunk": "c02834_eeec8d",
+    "answer_key": "通过 hash(keyword) % 1000 计算，相同关键词落入同一文件。"
+   },
+   {
+    "q": "如果 Token 完全没有防护机制，黑客直接复制 Cookie 就能完成登录，这属于哪种风险场景？",
+    "layer": "rewrite",
+    "expect_section": "🎉2026高频Java技术场景题专题 > 如果token被窃取了，是不是就能伪造登陆了？",
+    "expect_chunk": "c02819_52b6f5",
+    "answer_key": "裸Token无防护：直接复制Cookie即可登录。"
+   },
+   {
+    "q": "当 GPU 内存不足时，如何通过梯度累积来变相增大训练批次？",
+    "layer": "rewrite",
+    "expect_section": "♨️AI大模型面试专题 > 显存优化策略篇",
+    "expect_chunk": "c01966_40b060-s1",
+    "answer_key": "将多个小批量的梯度累积后一次性更新参数，从而在有限显存下使用更大有效 batch_size。"
+   },
+   {
+    "q": "当病人描述多种症状和过往病史时，该记忆机制如何借助知识图谱构建关联以提供全面建议？",
+    "layer": "rewrite",
+    "expect_section": "♨️AI大模型面试专题 > 多轮对话中让AI保持长期记忆的8种优化方式篇",
+    "expect_chunk": "c01478_e2a3bb",
+    "answer_key": "构建包含症状、疾病及健康关联的图谱，整合多轮对话中的实体联系。"
+   },
+   {
+    "q": "请写出基于 GLU 的前馈神经网络（FFN）的具体计算表达式。",
+    "layer": "rewrite",
+    "expect_section": "♨️AI大模型面试专题 > LLMs 激活函数篇",
+    "expect_chunk": "c01358_356eee",
+    "answer_key": "FFNGLU = (f(xW1) ⊗ xV)W2，其中⊗为向量外积。"
+   },
+   {
+    "q": "如果查询触发了第 8 类安全违规，系统给出的回复是什么？",
+    "layer": "rewrite",
+    "expect_section": "♨️AI大模型面试专题 > 大模型（LLMs）RAG —— 关键痛点及对应解决方案",
+    "expect_chunk": "c01693_407aae-s2",
+    "answer_key": "返回‘该查询包含不安全内容，请修改后重新提问。’"
+   },
+   {
+    "q": "使用正则拆分法处理中文时，是依据什么字符来识别并分割句子的？",
+    "layer": "rewrite",
+    "expect_section": "♨️AI大模型面试专题 > 大模型（LLMs）RAG 版面分析——文本分块面",
+    "expect_chunk": "c01567_971656",
+    "answer_key": "依赖中文句号、问号、感叹号及分号等标点符号。"
+   },
+   {
+    "q": "请解释 RMI 在跨语言支持和序列化效率方面存在哪些具体缺陷。",
+    "layer": "rewrite",
+    "expect_section": "📆2026高频Java业务场景专题 > [重要]如何设计RPC框架在10万QPS下实现毫秒级的服务调用？",
+    "expect_chunk": "c03120_e5cd63",
+    "answer_key": "使用 JRMP 协议限制只能 Java 调用；原生对象序列化导致字节数组空间大、效率差。"
+   },
+   {
+    "q": "MyBatis 中通过 foreach 循环结合 insert 的 values 语法，具体如何构造批量插入语句？",
+    "layer": "rewrite",
+    "expect_section": "📆2026高频Java业务场景专题 > 百万级别数据的Excel如何快速导入到数据库中",
+    "expect_chunk": "c03306_16c456-s2",
+    "answer_key": "使用 foreach 遍历集合，item 包裹值，separator 设置逗号分隔符。"
+   },
+   {
+    "q": "当卡券有效期可能超过 RocketMQ 的延时消息上限时，文中提到的解决方案是什么流程？",
+    "layer": "rewrite",
+    "expect_section": "📆2026高频Java业务场景专题 > [重要]如何从零搭建10万级 QPS 大流量、高并发优惠券系统",
+    "expect_chunk": "c02975_42db74",
+    "answer_key": "将过期消息循环发送并判断，直到卡券真正过期为止。"
+   },
+   {
+    "q": "秒杀系统主要受哪种资源制约？若 QPS 达到极限时服务器指标未达何数值，说明 CPU 非瓶颈？",
+    "layer": "rewrite",
+    "expect_section": "📆2026高频Java业务场景专题 > 如何设计一个秒杀系统",
+    "expect_chunk": "c02930_9e6be6",
+    "answer_key": "其他瓶颈：内存、磁盘、网络。判断标准：QPS 极限时 CPU 使用率未超 95%。"
+   },
+   {
+    "q": "在 Redisson 中，RDelayedQueue 底层依赖什么 zset 结构来构建？",
+    "layer": "rewrite",
+    "expect_section": "📆2026高频Java业务场景专题 > [重要]电商平台中订单未支付过期如何实现自动关单？",
+    "expect_chunk": "c02906_327af5",
+    "answer_key": "基于 zset 结构实现。"
+   },
+   {
+    "q": "在 Producer 侧，如果不使用同步发送，还有什么办法能确保收到消息发送成功的结果？",
+    "layer": "rewrite",
+    "expect_section": "Kafka > Kafka如何保证消息不丢失？",
+    "expect_chunk": "c00537_36960a-s1",
+    "answer_key": "添加异步回调函数来监听消息发送的结果。"
+   },
+   {
+    "q": "Redis 中 RDB 与 AOF 两种持久化机制的核心区别是什么？",
+    "layer": "rewrite",
+    "expect_section": "Redis > RDB 和 AOF 的实现原理以及优缺点",
+    "expect_chunk": "c00759_69840a",
+    "answer_key": "RDB 是快照方式，AOF 是命令追加方式。"
+   },
+   {
+    "q": "JVM 三色标记里，被标记为灰色的对象意味着什么？",
+    "layer": "rewrite",
+    "expect_section": "JVM > JVM中的三色标记法是什么？",
+    "expect_chunk": "c00307_8b42d9",
+    "answer_key": "已扫描但引用的其他对象尚未被扫描。"
+   },
+   {
+    "q": "在 MySQL 里怎么通过命令获取具体的死锁详情？",
+    "layer": "rewrite",
+    "expect_section": "Mysql > 数据库出现死锁如何排查解决",
+    "expect_chunk": "c00664_daa482",
+    "answer_key": "执行 SHOW ENGINE INNODB STATUS; 命令查看。"
+   },
+   {
+    "q": "在 ArrayBlockingQueue 中，为了达成循环生产与消费，它采用了什么数据结构特性？",
+    "layer": "rewrite",
+    "expect_section": "Java并发编程 > 基于数组的阻塞队列 ArrayBlockingQueue 原理",
+    "expect_chunk": "c00344_d83049",
+    "answer_key": "基于数组结构，并利用数组长度限制实现循环数组。"
+   },
+   {
+    "q": "为什么 select 需要遍历整个监听集合，而 epoll 只需遍历就绪集合？",
+    "layer": "rewrite",
+    "expect_section": "IO/网络IO > select 和 epoll 的区别",
+    "expect_chunk": "c00515_e9210d",
+    "answer_key": "select 基于轮询遍历全部；epoll 仅遍历当前就绪集合。"
+   },
+   {
+    "q": "在 K8s 架构里，把容器实例调度到具体计算节点的组件叫什么？",
+    "layer": "rewrite",
+    "expect_section": "Docker&容器化 > 什么是 Kubernetes？主要组件及其作用",
+    "expect_chunk": "c00750_7d8a48",
+    "answer_key": "Scheduler 负责把 Pod 分配到合适的节点上。"
+   }
+  ],
+  "hard": [
+   {
+    "q": "哪种中间件通过看门狗机制自动延长锁的过期时间以防死锁？",
+    "layer": "hard",
+    "expect_section": "Redis > Zookeeper和Redis哪种更好？",
+    "expect_chunk": "c00754_37861d",
+    "distractor_section": "Redis > 请描述一下Redis中AOF 重写的过程",
+    "answer_key": "Redis 基于 Redisson 客户端，利用看门狗每 10 秒刷新超时。"
+   },
+   {
+    "q": "在面向流的传输中，为何会出现数据被分割成多个小包或合并发送的现象？",
+    "layer": "hard",
+    "expect_section": "IO/网络IO > 什么是拆包和粘包？怎么解决？",
+    "expect_chunk": "c00516_7a74ce",
+    "distractor_section": "IO/网络IO > TCP协议为什么要设计三次握手？",
+    "answer_key": "因 TCP 面向流不保证与应用层交互一一对应，导致拆包粘包。"
+   },
+   {
+    "q": "在设备控制请求中，用于生成唯一标识符的原子计数器初始值是多少？",
+    "layer": "hard",
+    "expect_section": "项目难点&亮点设计 > [亮点]智能家居控制系统并发限流优化",
+    "expect_chunk": "c03483_14540f-s1",
+    "distractor_section": "项目难点&亮点设计 > [亮点]优惠券过期使用RocketMQ的延时任务实现",
+    "answer_key": "初始值为 0，通过 AtomicInteger 实现并发安全递增。"
+   },
+   {
+    "q": "哪个注解用于给 Bean 增加条件判断以决定是否装载到容器中？",
+    "layer": "hard",
+    "expect_section": "Spring > @Conditional注解有什么用？",
+    "expect_chunk": "c00436_58d9b1",
+    "distractor_section": "Spring > 介绍下Spring IoC的工作流程",
+    "answer_key": "@Conditional，仅满足条件时 Bean 才会被装载。"
+   },
+   {
+    "q": "并行事务竞争会导致哪三种数据安全问题？",
+    "layer": "hard",
+    "expect_section": "Mysql > 请你简单说一下Mysql的事务隔离级别",
+    "expect_chunk": "c00584_52dd20",
+    "distractor_section": "Mysql > 说一下你日常工作中是怎么优化SQL的",
+    "answer_key": "脏读、不可重复读、幻读"
+   },
+   {
+    "q": "分析 MySQL 死锁异常时，除查看错误日志外还需结合哪两类日志数据？",
+    "layer": "hard",
+    "expect_section": "⭐常见线上问题排查思路 > [线上问题排查]数据库出现死锁如何排查",
+    "expect_chunk": "c03428_75cf08",
+    "distractor_section": "⭐常见线上问题排查思路 > [线上问题排查]CPU使用率较高排查和解决思路",
+    "answer_key": "需结合死锁日志与 binlog 日志进行分析。"
+   },
+   {
+    "q": "不同命名空间下，MyBatis 映射文件中的标识符能否复用？",
+    "layer": "hard",
+    "expect_section": "Mybatis > Mybatis的Xml映射文件中，不同的Xml映射文件，id是否可以重复？",
+    "expect_chunk": "c00484_578f7c",
+    "distractor_section": "Mybatis > 说一说Mybatis里面的缓存机制",
+    "answer_key": "可以，因键值由命名空间和标识符共同决定，互不冲突。"
+   },
+   {
+    "q": "在电商支付后处理积分时，如何监控消息积压导致的用户等待时间过长问题？",
+    "layer": "hard",
+    "expect_section": "架构设计面试专题 > 消息队列：如何降低消息队列系统中消息的延迟",
+    "expect_chunk": "c01235_b8a926",
+    "distractor_section": "架构设计面试专题 > 发号器：如何保证分库分表后ID的全局唯一性？",
+    "answer_key": "需掌握监控延迟数据、评估优化效果及关注存储投递机制。"
+   },
+   {
+    "q": "哪种过滤器专门负责拦截表单提交并封装认证对象？",
+    "layer": "hard",
+    "expect_section": "Spring Security > Spring Security基于用户名和密码的认证模式流程？",
+    "expect_chunk": "c01008_f80cad",
+    "distractor_section": "Spring Security > Spring Security的原理?",
+    "answer_key": "UsernamePasswordAuthenticationFilter"
+   },
+   {
+    "q": "当主节点失效时，系统如何通过多数派机制自动选举新主并重构拓扑？",
+    "layer": "hard",
+    "expect_section": "🎉2026高频Java技术场景题专题 > Redis 如果挂了怎么办？",
+    "expect_chunk": "c02539_2e7c21",
+    "distractor_section": "🎉2026高频Java技术场景题专题 > 为什么一定要做限流？不应该服务好客户吗？不应该是加机器吗？",
+    "answer_key": "哨兵模式通过多数派投票选举新主，完成拓扑重构与故障转移。"
+   }
+  ],
+  "cross": [
+   {
+    "q": "电商系统分库分表后磁盘 IO 成瓶颈，为何需引入缓存？NoSQL 的副本集与分片如何辅助解决扩展性问题？",
+    "layer": "cross",
+    "expect_sections": [
+     "架构设计面试专题 > NoSQL：在高并发场景下，数据库和NoSQL如何做到互补",
+     "架构设计面试专题 > 缓存：数据库成为瓶颈后，动态数据的查询要如何加速"
+    ],
+    "expect_chunks": [
+     "c01192_64e388",
+     "c01193_65dfb6"
+    ],
+    "answer_key": "因数据库 IO 成瓶颈需加缓存加速；NoSQL 通过副本集容灾分担读、分片实现水平扩展。"
+   },
+   {
+    "q": "高并发系统如何通过异步处理提升性能？架构分层又如何在 MVC 模式中体现职责分离？",
+    "layer": "cross",
+    "expect_sections": [
+     "架构设计面试专题 > 高并发系统：它的通用设计方法是什么？",
+     "架构设计面试专题 > 架构分层：我们为什么一定要这么做？"
+    ],
+    "expect_chunks": [
+     "c01149_3efcbd",
+     "c01150_ac5fec"
+    ],
+    "answer_key": "异步处理通过消息队列释放资源应对耗时操作；MVC 分层将视图、模型与控制器职责解耦。"
+   },
+   {
+    "q": "设计骚扰电话存储架构时，如何结合布隆过滤器与索引策略优化查询？",
+    "layer": "cross",
+    "expect_sections": [
+     "🎉2026高频Java技术场景题专题 > 大量的手机号码被标记成骚扰电话，如何存储这些号码?",
+     "🎉2026高频Java技术场景题专题 > 一个表有用户和时间两个列，现有3个需求：根据用户查；根据日期查；根据日期和用户查；问怎么建立索引？"
+    ],
+    "expect_chunks": [
+     "c02661_cde392",
+     "c02664_d35033"
+    ],
+    "answer_key": "先用布隆过滤快速拦截，再用MySQL索引加速剩余数据的精确查询。"
+   }
+  ],
+  "absent": [
+   {
+    "q": "量子纠缠的基本原理是什么",
+    "layer": "absent"
+   },
+   {
+    "q": "2024年欧洲杯冠军是哪支球队",
+    "layer": "absent"
+   },
+   {
+    "q": "光合作用的化学方程式是什么",
+    "layer": "absent"
+   },
+   {
+    "q": "法国大革命爆发的年份和导火索",
+    "layer": "absent"
+   },
+   {
+    "q": "恐龙灭绝的主流假说是什么",
+    "layer": "absent"
+   }
+  ]
+ }
+}
