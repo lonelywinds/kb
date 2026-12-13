@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -55,9 +56,12 @@ public class RerankClient {
         }
     }
 
-    /** TEI /rerank 响应体：index 与 scores 等长、按分数降序。scores 直收 double（float 转换有精度损失）。 */
+    /**
+     * TEI /rerank 响应体：对象数组按分数降序（cpu-latest 实测协议，2026-12-14 容器冒烟钉死；
+     * 旧版 TEI 是 {"index":[...],"scores":[...]} 平行数组——以真实容器为准，勿回改）。
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Response(int[] index, double[] scores) {
+    record Item(int index, double score) {
     }
 
     /**
@@ -72,12 +76,13 @@ public class RerankClient {
             return Optional.empty();
         }
         try {
-            Response resp = restClient.post()
+            List<Item> resp = restClient.post()
                     .uri("/rerank")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new Request(query, texts))
                     .retrieve()
-                    .body(Response.class);
+                    .body(new ParameterizedTypeReference<List<Item>>() {
+                    });
             return toOrderedScores(resp, texts.size());
         } catch (Exception e) {
             log.warn("rerank 降级，保留 RRF 原序: q={} n={} cause={}", query, texts.size(), e.getMessage());
@@ -85,21 +90,20 @@ public class RerankClient {
         }
     }
 
-    /** 按 index 把降序分数还原成输入顺序；index 缺项/长度不符视为畸形响应 → 降级。 */
-    private Optional<List<Double>> toOrderedScores(Response resp, int expected) {
-        if (resp == null || resp.index() == null || resp.scores() == null
-                || resp.index().length != expected || resp.scores().length != expected) {
+    /** 按 index 把降序分数还原成输入顺序；index 缺项/越界/重复视为畸形响应 → 降级。 */
+    private Optional<List<Double>> toOrderedScores(List<Item> resp, int expected) {
+        if (resp == null || resp.size() != expected) {
             return Optional.empty();
         }
         List<Double> ordered = new ArrayList<>(Collections.nCopies(expected, 0.0));
         boolean[] seen = new boolean[expected];
-        for (int i = 0; i < expected; i++) {
-            int at = resp.index()[i];
+        for (Item item : resp) {
+            int at = item.index();
             if (at < 0 || at >= expected || seen[at]) {
                 return Optional.empty(); // 越界或重复：畸形，不可信
             }
             seen[at] = true;
-            ordered.set(at, (double) resp.scores()[i]);
+            ordered.set(at, item.score());
         }
         return Optional.of(ordered);
     }

@@ -64,7 +64,7 @@ class RerankClientTest {
         AtomicInteger hits = new AtomicInteger();
         String base = startStub(ex -> {
             hits.incrementAndGet();
-            json(ex, 200, "{\"index\":[0],\"scores\":[0.9]}");
+            json(ex, 200, "[{\"index\":0,\"score\":0.9}]");
         });
         RerankClient client = new RerankClient(false, base, Duration.ofSeconds(2));
 
@@ -75,11 +75,11 @@ class RerankClientTest {
     }
 
     @Test
-    @DisplayName("正常：TEI 降序 index/scores 还原为输入顺序")
+    @DisplayName("正常：TEI 降序对象数组还原为输入顺序（cpu-latest 实测协议）")
     void score_ok_restoresInputOrder() throws IOException {
         // TEI 返回按分数降序：块2 最高、块0 次之、块1 最低
         String base = startStub(ex -> json(ex, 200,
-                "{\"index\":[2,0,1],\"scores\":[0.95,0.60,0.10]}"));
+                "[{\"index\":2,\"score\":0.95},{\"index\":0,\"score\":0.60},{\"index\":1,\"score\":0.10}]"));
         RerankClient client = new RerankClient(true, base, Duration.ofSeconds(2));
 
         Optional<List<Double>> out = client.score("q", List.of("甲", "乙", "丙"));
@@ -97,7 +97,7 @@ class RerankClientTest {
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
-            json(ex, 200, "{\"index\":[0],\"scores\":[0.9]}");
+            json(ex, 200, "[{\"index\":0,\"score\":0.9}]");
         });
         RerankClient client = new RerankClient(true, base, Duration.ofMillis(500));
 
@@ -116,10 +116,10 @@ class RerankClientTest {
     }
 
     @Test
-    @DisplayName("畸形响应（index 长度不符）：降级空")
+    @DisplayName("畸形响应（条目数不符）：降级空")
     void score_malformedLength_empty() throws IOException {
         String base = startStub(ex -> json(ex, 200,
-                "{\"index\":[0],\"scores\":[0.9]}")); // 3 条文本只回 1 条
+                "[{\"index\":0,\"score\":0.9}]")); // 3 条文本只回 1 条
         RerankClient client = new RerankClient(true, base, Duration.ofSeconds(2));
 
         assertThat(client.score("q", List.of("a", "b", "c"))).isEmpty();
@@ -129,7 +129,7 @@ class RerankClientTest {
     @DisplayName("畸形响应（index 重复）：降级空")
     void score_duplicateIndex_empty() throws IOException {
         String base = startStub(ex -> json(ex, 200,
-                "{\"index\":[0,0],\"scores\":[0.9,0.8]}"));
+                "[{\"index\":0,\"score\":0.9},{\"index\":0,\"score\":0.8}]"));
         RerankClient client = new RerankClient(true, base, Duration.ofSeconds(2));
 
         assertThat(client.score("q", List.of("a", "b"))).isEmpty();
@@ -141,7 +141,7 @@ class RerankClientTest {
         StringBuilder body = new StringBuilder();
         String base = startStub(ex -> {
             body.append(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            json(ex, 200, "{\"index\":[0],\"scores\":[0.9]}");
+            json(ex, 200, "[{\"index\":0,\"score\":0.9}]");
         });
         RerankClient client = new RerankClient(true, base, Duration.ofSeconds(2));
 
@@ -156,7 +156,7 @@ class RerankClientTest {
         AtomicInteger hits = new AtomicInteger();
         String base = startStub(ex -> {
             hits.incrementAndGet();
-            json(ex, 200, "{\"index\":[],\"scores\":[]}");
+            json(ex, 200, "[]");
         });
         RerankClient client = new RerankClient(true, base, Duration.ofSeconds(2));
 
