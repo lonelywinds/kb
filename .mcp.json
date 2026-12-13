@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "kb": {
+      "command": "java",
+      "args": [
+        "-jar",
+        "D:/projects/kb/kb-mcp/target/kb-mcp-0.0.1-SNAPSHOT.jar"
+      ],
+      "env": {
+        "KB_BASE_URL": "http://localhost:8080"
+      }
+    },
+    "idea": {
+      "url": "http://127.0.0.1:64342/stream",
+      "type": "http",
+      "headers": {
+        "IJ_MCP_LAUNCH_ORIGIN": "${IJ_MCP_LAUNCH_ORIGIN:-}"
+      }
+    }
+  }
+}
