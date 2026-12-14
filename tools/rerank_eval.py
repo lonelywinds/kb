@@ -82,14 +82,16 @@ def evaluate():
     for item in v1["questions"]:
         hits = search(item["q"])
         kws = item["expect_any"]
-        rr = (hit_guard(hits[:5], kws), hit_guard(hits, kws))
+        ok5, ok20 = hit_guard(hits[:5], kws), hit_guard(hits, kws)
+        rr = (ok5, ok20, 1.0 if ok5 else (0.5 if ok20 else 0.0))
         try:
             scores = tei_rerank(item["q"], [h["content"] for h in hits])
             re_hits = [h for _, h in sorted(zip(scores, hits), key=lambda p: -p[0])]
         except Exception:
             tei_fail += 1
             re_hits = hits
-        te = (hit_guard(re_hits[:5], kws), hit_guard(re_hits, kws))
+        te5, te20 = hit_guard(re_hits[:5], kws), hit_guard(re_hits, kws)
+        te = (te5, te20, 1.0 if te5 else (0.5 if te20 else 0.0))
         rows.append(("guard", rr, te))
         print("  [guard] %-26s rrf=%s tei=%s" % (item["q"][:24], rr[0], te[0]))
 

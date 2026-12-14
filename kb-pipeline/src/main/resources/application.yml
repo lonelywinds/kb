@@ -118,5 +118,7 @@ kb:
                                # 相对基线 +15%）达标后才开；任一故障自动降级保留 RRF 序
       enabled: false
       base-url: http://localhost:8081
-      timeout: PT2S            # 检索链路同步调用：超时即降级，不许拖死 ask
+      timeout: PT4S            # 检索链路同步调用：超时即降级，不许拖死 ask。
+                               # 实测（2026-12-14）：sidecar GPU fp16 20 块×472 字=3.0s 稳态，
+                               # 4s 封顶留裕量；曾试 PT2S 会把正常调用打到降级
       candidates: 20           # 进精排的候选数（RRF 融合后取前 N 送 TEI，再截 topK）
