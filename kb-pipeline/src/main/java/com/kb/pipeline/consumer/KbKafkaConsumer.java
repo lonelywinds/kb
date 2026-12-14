@@ -30,7 +30,7 @@ public class KbKafkaConsumer {
     private final MinioStorageService minioStorageService;
     private final DocIngestService docIngestService;
 
-    @KafkaListener(topics = KbKafkaConfig.DOC_CHUNK_TOPIC)
+    @KafkaListener(id = "docChunkConsumer", topics = KbKafkaConfig.DOC_CHUNK_TOPIC)
     public void onDocIngest(String message) throws java.io.IOException {
         DocIngestTask task;
         try {

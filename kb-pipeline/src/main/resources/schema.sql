@@ -28,3 +28,12 @@ CREATE TABLE IF NOT EXISTS kb_image (
   KEY idx_stale (status, updated_at),           -- running 超时回炉
   KEY idx_doc   (file_id, status)               -- 完成判定聚合 / 阶段B取描述
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 目录自动上传账本（D1）：sha256 内容级去重——同内容文件（改名/重拷）只入一次库。
+-- 只记成功上传；失败不记账，下一轮扫描自动重试。
+CREATE TABLE IF NOT EXISTS kb_auto_ingest (
+  sha256      CHAR(64)     PRIMARY KEY,
+  file_name   VARCHAR(256) NOT NULL,
+  file_id     VARCHAR(128) NULL,               -- 上传后 MinIO 对象名（= kb_document.file_id）
+  uploaded_at DATETIME     NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

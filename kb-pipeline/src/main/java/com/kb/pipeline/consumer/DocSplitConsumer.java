@@ -62,7 +62,7 @@ public class DocSplitConsumer {
         this.txTemplate = new TransactionTemplate(txManager);
     }
 
-    @KafkaListener(topics = KbKafkaConfig.DOC_IMAGE_TOPIC)
+    @KafkaListener(id = "docSplitConsumer", topics = KbKafkaConfig.DOC_IMAGE_TOPIC)
     public void onDocImage(String message) {
         DocIngestTask task;
         try {

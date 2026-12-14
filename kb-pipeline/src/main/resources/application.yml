@@ -106,6 +106,21 @@ kb:
                                # source.docx 级入库 20-40+min，30min 会处理中误判；2h 封最坏嵌入情形）
       fail-ratio: 0.3          # failed_final 占比阈值：≤ 降级入库(degraded)，> 文档 failed 不入库
       max-fail-count: 3        # fail_count 达此值 → failed_final 终态，不再拉取
+    ingest-window:             # 入库窗口（D1 滞留式）：窗口外 pause 摄取消费者——
+                               # 上传/检索全天照常（事件照发、kb_document 照登记 pending），
+                               # 重活（拆分/VL/切块/嵌入）只在窗口内消费；凌晨要求电源
+                               # 计划"插电永不睡眠"（本机 powercfg 已确认），锁屏无影响
+      enabled: true            # true=02:00-06:00 滞留式窗口生效；false=全天消费（调试用）
+      start: "02:00"
+      end: "06:00"
+    auto-ingest:               # 目录自动上传（D1）：扫目录新文档 → POST /api/files 与手工
+                               # 上传同链路；sha256 内容级去重（kb_auto_ingest 账本，改名/
+                               # 重拷只入一次）；失败不记账下轮自动重试
+      enabled: false           # 配好 dir 后置 true
+      dir: ""                  # 监控目录，如 D:/kb-dropzone
+      poll-ms: 60000           # 扫描间隔
+      stable-age-ms: 30000     # 文件静止多久才认领（防复制中读半截）
+      extensions: ".docx"      # 白名单，逗号分隔（现管道验证过的格式）
   search:                      # 检索/RAG（RagService 四件套，chat 用 spring.ai.ollama.chat 的 qwen2.5:7b）
     top-k: 5                   # 默认检索条数
     max-top-k: 20              # topK 请求参数 clamp 上限（防大值拖爆 Milvus 与 LLM 窗口）
