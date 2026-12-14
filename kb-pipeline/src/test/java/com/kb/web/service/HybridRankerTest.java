@@ -3,18 +3,31 @@ package com.kb.web.service;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * HybridRanker 单测：RRF 融合重排。
- * 钉行为：2-gram+拉丁原词切词 / 关键词路把专名命中块抬进 topK / 同分按向量序稳定 / 候选少直通。
+ * HybridRanker 单测：两级重排（RRF 融合 → cross-encoder 精排）。
+ * 钉行为：2-gram+拉丁原词切词 / 关键词路把专名命中块抬进 topK / 同分按向量序稳定 /
+ * 候选少直通 / 精排按 rerank 分重排、降级回退 RRF 序、只送前 N 候选。
  */
 class HybridRankerTest {
 
-    private final HybridRanker ranker = new HybridRanker(60);
+    /** enabled=false 的真实客户端：score 恒空 = 降级路径（现役 RRF 用例全走这条）。 */
+    private static RerankClient disabledClient() {
+        return new RerankClient(false, "http://127.0.0.1:1", Duration.ofMillis(100));
+    }
+
+    private final HybridRanker ranker = new HybridRanker(60, disabledClient(), 20);
 
     private static SearchHit hit(String chunkId, String content, double score) {
         return SearchHit.of(chunkId, "f/1.docx", "第一节", content, score);
@@ -70,5 +83,52 @@ class HybridRankerTest {
 
         assertThat(top).extracting(SearchHit::chunkId)
                 .containsExactly("c00001", "c00002");
+    }
+
+    @Test
+    @DisplayName("精排生效：rerank 分把 RRF 尾部块抬进 topK")
+    void rerank_crossEncoder_reordersByRerankScore() {
+        RerankClient client = mock(RerankClient.class);
+        // RRF 序: c00001,c00002,c00003（关键词无信号，纯向量序）；rerank 认为第三块最相关
+        when(client.score(anyString(), anyList()))
+                .thenReturn(Optional.of(List.of(0.10, 0.50, 0.99)));
+        HybridRanker r = new HybridRanker(60, client, 20);
+        List<SearchHit> candidates = List.of(
+                hit("c00001", "甲", 0.9), hit("c00002", "乙", 0.8), hit("c00003", "丙", 0.7));
+
+        List<SearchHit> top = r.rerank("q", candidates, 2);
+
+        assertThat(top).extracting(SearchHit::chunkId)
+                .containsExactly("c00003", "c00002"); // rerank 分 0.99/0.50 进 top2，0.10 出局
+    }
+
+    @Test
+    @DisplayName("精排降级：客户端返回空 → 保留 RRF 序")
+    void rerank_crossEncoderDegraded_keepsRrfOrder() {
+        RerankClient client = mock(RerankClient.class);
+        when(client.score(anyString(), anyList())).thenReturn(Optional.empty());
+        HybridRanker r = new HybridRanker(60, client, 20);
+        List<SearchHit> candidates = List.of(
+                hit("c00001", "甲", 0.9), hit("c00002", "乙", 0.8), hit("c00003", "丙", 0.7));
+
+        List<SearchHit> top = r.rerank("q", candidates, 2);
+
+        assertThat(top).extracting(SearchHit::chunkId)
+                .containsExactly("c00001", "c00002"); // RRF（向量）序原样
+    }
+
+    @Test
+    @DisplayName("候选截断：只送 RRF 前 rerankCandidates 条去精排")
+    void rerank_shortlist_onlyFirstNCandidates() {
+        RerankClient client = mock(RerankClient.class);
+        when(client.score(anyString(), anyList())).thenReturn(Optional.empty());
+        HybridRanker r = new HybridRanker(60, client, 2);
+        List<SearchHit> candidates = List.of(
+                hit("c00001", "甲", 0.9), hit("c00002", "乙", 0.8), hit("c00003", "丙", 0.7));
+
+        r.rerank("q", candidates, 1);
+
+        verify(client).score(anyString(), org.mockito.ArgumentMatchers.argThat(
+                texts -> texts.size() == 2)); // 第三块没进精排名单
     }
 }
