@@ -61,7 +61,9 @@ spring:
           # qwen3.5 实测默认开思考（content 为空、思考吃光 num_predict）——显式窗口防超限。
           # think 不走 yml：ThinkOption 属性绑定转不动，RagService 构造器 disableThinking() 兜住
           num-ctx: 16384
-          keep-alive: 24h          # 全天常驻（默认5m过期卸载→每次ask冷加载）：首响=稳态
+          keep-alive: 10m          # 空闲即卸载（2026-12-15 教训：曾设 24h 常驻，三模型 ~5.8G
+                                   # 显存全天钉死，机器空闲也轰鸣）；10m 窗口内连续问答仍享
+                                   # 热模型，之后空闲自动卸载，下次 ask 付 4b 约 5-10s 冷加载
       embedding:
         options:
           model: bge-m3
@@ -71,7 +73,7 @@ spring:
           # 显式 8192 与模型真窗口（GGUF bert.context_length=8192）对齐，嵌入不再被静默截断
           # （2026-11-25 实测：2233/8003/3369 tok 输入 server_tok 全额计数，无 options 时 413/截断）
           num-batch: 8192
-          keep-alive: 24h          # 与 chat 同理：bge-m3 常驻，查询首响不付冷加载
+          keep-alive: 10m          # 与 chat 同理空闲卸载；bge-m3 仅 1.2G，冷加载 1-3s 可忽略
     vectorstore:
       milvus:
         collection-name: kb_chunks_springai   # 与 LangChain4j 的 kb_chunks 并存，对比用
