@@ -156,3 +156,10 @@ kb:
       enabled: true
       vec-threshold: 0.46
       rerank-threshold: 0.15
+    cache:                      # 问答缓存（新鲜度优先，2026-12-29 定案）：同问直回省
+                               # embed→检索→rerank→生成整条链；双重失效 = 文档集指纹
+                               # （台账+终态行聚合，任何入库/变更/删除都变）+ TTL。
+                               # 拒答同样缓存；只服务默认 topK（显式 topK=评估口径绕过）；
+                               # 坏答案会被固化到指纹下次变化——质量另案（拒答门/检索质量）
+      enabled: true
+      ttl: PT24H

@@ -34,18 +34,21 @@ public class RagService {
     private final HybridRanker ranker;
     private final ContextAssembler assembler;
     private final RefusalGate refusalGate;
+    private final AnswerCacheService cache;
     private final ChatClient chatClient;
     private final int defaultTopK;
     private final int maxTopK;
 
     public RagService(VectorRetriever retriever, HybridRanker ranker, ContextAssembler assembler,
-                      RefusalGate refusalGate, ChatClient.Builder chatClientBuilder,
+                      RefusalGate refusalGate, AnswerCacheService cache,
+                      ChatClient.Builder chatClientBuilder,
                       @Value("${kb.search.top-k:5}") int defaultTopK,
                       @Value("${kb.search.max-top-k:20}") int maxTopK) {
         this.retriever = retriever;
         this.ranker = ranker;
         this.assembler = assembler;
         this.refusalGate = refusalGate;
+        this.cache = cache;
         // qwen3.5 属 thinking-capable 模型：ollama 侧不设 think 即默认开思考（实测 content 为空、
         // 思考吃光 num_predict），此处显式关闭；model/num_ctx 走 yml 全局配置，此处只叠 think。
         this.chatClient = chatClientBuilder
@@ -67,8 +70,19 @@ public class RagService {
         return hits;
     }
 
-    /** RAG 问答：检索 → 拒答门 → 组装 → 生成；空检索也照常走（LLM 据占位说明如实答无）。 */
+    /**
+     * RAG 问答：缓存查 → 检索 → 拒答门 → 组装 → 生成 → 缓存写。
+     * 只有默认 topK（参数 null）走缓存——显式 topK 是评估/调试口径，绕过缓存防污染
+     * （不同 k 的答案不同，共享 key 会互相覆盖误命中）。拒答同样缓存（省检索链）。
+     */
     public Answer ask(String question, Integer topK) {
+        if (topK == null) {
+            var cached = cache.get(question);
+            if (cached.isPresent()) {
+                log.info("问答缓存命中: q={}", question);
+                return cached.get();
+            }
+        }
         int k = clampTopK(topK);
         HybridRanker.Ranked ranked = ranker.rerankScored(question, retriever.recall(question, k), k);
         List<SearchHit> hits = ranked.hits();
@@ -81,7 +95,11 @@ public class RagService {
             log.info("拒答（rr 主判门）: q={} top1向量={} top1精排={}", question,
                     top1 == null ? "-" : String.format("%.4f", top1.score()),
                     ranked.top1RerankScore().map(s -> String.format("%.4f", s)).orElse("降级"));
-            return new Answer(question, REFUSAL_ANSWER, List.of(), true);
+            Answer refused = new Answer(question, REFUSAL_ANSWER, List.of(), true);
+            if (topK == null) {
+                cache.put(refused); // 拒答同样缓存：成本主体是检索链不是 LLM
+            }
+            return refused;
         }
 
         ContextAssembler.Assembled assembled = assembler.assemble(hits);
@@ -95,7 +113,11 @@ public class RagService {
                 .content();
         log.info("RAG 完成: q={} 进prompt块={} 丢弃块={}", question,
                 assembled.used().size(), assembled.dropped());
-        return new Answer(question, answer, assembled.used(), false);
+        Answer result = new Answer(question, answer, assembled.used(), false);
+        if (topK == null) {
+            cache.put(result);
+        }
+        return result;
     }
 
     private int clampTopK(Integer topK) {

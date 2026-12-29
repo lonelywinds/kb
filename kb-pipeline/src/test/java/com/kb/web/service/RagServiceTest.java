@@ -29,6 +29,7 @@ class RagServiceTest {
     private VectorRetriever retriever;
     private HybridRanker ranker;
     private ContextAssembler assembler;
+    private AnswerCacheService cache;
     private ChatClient chatClient;
     private RagService service;
 
@@ -38,12 +39,13 @@ class RagServiceTest {
         retriever = mock(VectorRetriever.class);
         ranker = mock(HybridRanker.class);
         assembler = mock(ContextAssembler.class);
+        cache = mock(AnswerCacheService.class);
         chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
         when(builder.defaultOptions(any())).thenReturn(builder);
         when(builder.build()).thenReturn(chatClient);
         service = new RagService(retriever, ranker, assembler,
-                new RefusalGate(true, 0.46, 0.15), builder, 5, 20);
+                new RefusalGate(true, 0.46, 0.15), cache, builder, 5, 20);
     }
 
     @Test
@@ -200,5 +202,51 @@ class RagServiceTest {
         assertThat(ans.refused()).isFalse();
         assertThat(ans.answer()).isEqualTo("正经回答");
         assertThat(ans.sources()).containsExactly(hit);
+    }
+
+    @Test
+    @DisplayName("缓存命中：直接返回缓存答案，检索链一次都不碰（省 embed/检索/rerank/生成）")
+    void ask_cacheHit_returnsWithoutRetrieval() {
+        RagService.Answer cached = new RagService.Answer("q", "缓存的回答", List.of(), false);
+        when(cache.get("q")).thenReturn(java.util.Optional.of(cached));
+
+        RagService.Answer ans = service.ask("q", null);
+
+        assertThat(ans).isSameAs(cached);
+        verify(retriever, never()).recall(anyString(), anyInt());
+        verify(chatClient, never()).prompt();
+    }
+
+    @Test
+    @DisplayName("缓存 miss 走全链路后写缓存：put 的 Answer 与返回一致（拒答路径同理）")
+    void ask_missThenAnswer_putCalledWithResult() {
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt())).thenReturn(
+                new HybridRanker.Ranked(List.of(SearchHit.of("c1", "f", "s", "库外近邻块", 0.35)),
+                        java.util.Optional.of(0.01)));
+
+        RagService.Answer ans = service.ask("量子纠缠", null);
+
+        assertThat(ans.refused()).isTrue();
+        org.mockito.ArgumentCaptor<RagService.Answer> captor =
+                org.mockito.ArgumentCaptor.forClass(RagService.Answer.class);
+        verify(cache).put(captor.capture());
+        assertThat(captor.getValue().refused()).isTrue(); // 拒答也缓存
+    }
+
+    @Test
+    @DisplayName("显式 topK 绕过缓存：评估/调试口径不查不写（不同 k 答案不同，防互相污染）")
+    void ask_explicitTopK_bypassesCache() {
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt())).thenReturn(
+                new HybridRanker.Ranked(List.of(), java.util.Optional.empty()));
+        when(assembler.assemble(any())).thenReturn(new ContextAssembler.Assembled("", List.of(), 0));
+        when(chatClient.prompt().system(anyString()).user(anyString()).call().content())
+                .thenReturn("答");
+
+        service.ask("q", 5);
+
+        verify(cache, never()).get(anyString());
+        verify(cache, never()).put(any());
     }
 }

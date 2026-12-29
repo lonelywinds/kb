@@ -50,3 +50,18 @@ CREATE TABLE IF NOT EXISTS kb_doc_version (
   sha256     CHAR(64)    NULL,                 -- 当前版本内容指纹（变更检测快查；NULL=手工上传未算）
   updated_at DATETIME    NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 问答缓存（新鲜度优先）：question_hash 精确命中 + 双重失效——
+-- doc_fp 文档集指纹（台账聚合+kb_document 终态行聚合，任何入库/变更/删除都变）
+-- 与 expires_at TTL 任一不满足即 miss 重算。refused 拒答同样缓存（省检索链）。
+-- 过期/失效行不主动清（同 key put 覆盖；个人库量级小无堆积之虞）。
+CREATE TABLE IF NOT EXISTS kb_answer_cache (
+  question_hash CHAR(64)    PRIMARY KEY,       -- sha256(normalize(question))
+  question      VARCHAR(1024) NOT NULL,
+  answer        TEXT        NOT NULL,
+  sources_json  TEXT        NOT NULL,          -- SearchHit[] JSON（与回答引用严格一致）
+  refused       TINYINT     NOT NULL DEFAULT 0,
+  doc_fp        CHAR(64)    NOT NULL,          -- 写入时文档集指纹（比对失效）
+  created_at    DATETIME    NOT NULL,
+  expires_at    DATETIME    NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
