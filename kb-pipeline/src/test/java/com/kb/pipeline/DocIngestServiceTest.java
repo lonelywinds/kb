@@ -267,4 +267,21 @@ class DocIngestServiceTest {
         assertThat(oldPending.getStatus()).isEqualTo(DocStatus.PENDING); // 不动
         verify(vectorStore, never()).delete("file_id == 'old/x.docx'");
     }
+
+    @Test
+    @DisplayName("V2 管道中被删不复活：入库跑完时行已置 deleted → 清刚插的块，保持 deleted")
+    void ingest_deletedWhileInPipeline_staysDeleted() throws Exception {
+        KbDocument doc = pipelineDoc("d/x.docx", "x.docx", DocStatus.DELETED);
+        when(docRepo.findById("d/x.docx")).thenReturn(Optional.of(doc));
+        when(parseService.parse(any(), any()))
+                .thenReturn(new ParseService.ParseResult(
+                        List.of(new DocNode(0, "text", null, "正文", null)), Map.of()));
+
+        service.ingest(file("d/x.docx"));
+
+        assertThat(doc.getStatus()).isEqualTo(DocStatus.DELETED); // 不被覆盖成 ready
+        // delete 2 次：ingest 主流程幂等删 1 次 + 已删退场清块 1 次
+        verify(vectorStore, times(2)).delete("file_id == 'd/x.docx'");
+        verify(imageRepo).deleteByFileId("d/x.docx");
+    }
 }

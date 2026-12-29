@@ -93,6 +93,14 @@ public class DocIngestService {
     private void markIngested(String fileId) {
         LocalDateTime now = LocalDateTime.now();
         docRepo.findById(fileId).ifPresent(doc -> {
+            // V2 删除防线：管道推进期间被删除/已退场（行状态已被置位）→ 清掉刚插的块
+            // 直接离开，不置终态（挡住「删除后消费者迟到跑完又复活成 ready」）
+            if (doc.getStatus() == DocStatus.DELETED || doc.getStatus() == DocStatus.SUPERSEDED) {
+                vectorStore.delete("file_id == '" + fileId + "'");
+                imageRepo.deleteByFileId(fileId);
+                log.info("入库完成但文档已退场（{}），清块离开: file={}", doc.getStatus(), fileId);
+                return;
+            }
             var newer = versionService.current(doc.getFilename())
                     .filter(v -> !v.getFileId().equals(fileId));
             if (newer.isPresent()) {

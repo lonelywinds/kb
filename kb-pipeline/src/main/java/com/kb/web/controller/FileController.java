@@ -2,6 +2,7 @@ package com.kb.web.controller;
 
 import com.kb.config.kafka.DocIngestTask;
 import com.kb.config.kafka.KbKafkaProducer;
+import com.kb.pipeline.DocDeletionService;
 import com.kb.pipeline.DocVersionService;
 import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
@@ -9,7 +10,9 @@ import com.kb.storage.MinioStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -35,8 +38,10 @@ import java.util.Map;
  *                   拆分事件。图级 VL 推进由 PipelineScheduler 按 DB 状态机驱动
  *                   （设计见 docs/图级摄取管道设计.md 第三章），本接口不碰文档内容。
  * GET  /api/files   全量列表（含预签名下载 URL，过滤管道内部对象）
+ * DELETE /api/files/{*fileId} 手工删除：清块/图行/置 deleted/连带版本台账行；
+ *                   MinIO 原件保留防误删（V2；{*fileId} 通配捕获多段对象名）
  *
- * 练手扩展点：DELETE /api/files/{object}（删除）、按前缀过滤、分页。
+ * 练手扩展点：按前缀过滤、分页。
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -47,6 +52,7 @@ public class FileController {
     private final KbKafkaProducer kbKafkaProducer;
     private final KbDocumentRepository docRepo;
     private final DocVersionService versionService;
+    private final DocDeletionService deletionService;
 
     @PostMapping
     public ResponseEntity<?> upload(@RequestParam("files") MultipartFile[] files) throws IOException {
@@ -92,6 +98,21 @@ public class FileController {
         return storage.list().stream()
                 .filter(f -> !f.object().contains("/images/"))
                 .toList();
+    }
+
+    /**
+     * 手工删除：按上传对象名（fileId）下架。404 = 未上传过；MinIO 原件保留。
+     * 对象名自带多段斜杠（日期/uuid/文件名），用 {*fileId} 通配捕获剩余路径
+     * （捕获值带前导 /，剥掉）；URL 编码斜杠在 Tomcat 默认被拒，走不通。
+     */
+    @DeleteMapping("/{*fileId}")
+    public ResponseEntity<?> delete(@PathVariable("fileId") String fileId) {
+        String id = fileId.startsWith("/") ? fileId.substring(1) : fileId;
+        boolean deleted = deletionService.deleteByFileId(id);
+        if (!deleted) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.noContent().build();
     }
 
     /** 流式 SHA-256（285MB 文档不落内存）；算不出（IO 异常）返回 null——null 视为永远不同，必然走管道。 */

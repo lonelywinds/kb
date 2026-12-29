@@ -2,6 +2,7 @@ package com.kb.web.controller;
 
 import com.kb.config.kafka.DocIngestTask;
 import com.kb.config.kafka.KbKafkaProducer;
+import com.kb.pipeline.DocDeletionService;
 import com.kb.pipeline.DocVersionService;
 import com.kb.repo.DocStatus;
 import com.kb.repo.KbDocumentRepository;
@@ -49,6 +50,7 @@ class FileControllerTest {
     private KbKafkaProducer producer;
     private KbDocumentRepository docRepo;
     private DocVersionService versionService;
+    private DocDeletionService deletionService;
     private MockMvc mvc;
 
     @BeforeEach
@@ -57,12 +59,13 @@ class FileControllerTest {
         producer = mock(KbKafkaProducer.class);
         docRepo = mock(KbDocumentRepository.class);
         versionService = mock(DocVersionService.class);
+        deletionService = mock(DocDeletionService.class);
         // 默认无台账行 + 推进返回 INIT：多数上传测试走「全新文档」路径
         when(versionService.advanceOrInit(anyString(), anyString(), any()))
                 .thenReturn(new DocVersionService.Decision(
                         DocVersionService.Decision.Type.INIT, "k", 1, null));
         mvc = MockMvcBuilders.standaloneSetup(
-                new FileController(storage, producer, docRepo, versionService)).build();
+                new FileController(storage, producer, docRepo, versionService, deletionService)).build();
     }
 
     private MockMultipartFile part(String filename, byte[] content) {
@@ -257,5 +260,27 @@ class FileControllerTest {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Test
+    @DisplayName("V2 DELETE 手工删除：命中 → 204，级联交给 DocDeletionService")
+    void delete_existing_returns204() throws Exception {
+        when(deletionService.deleteByFileId("2026/aa/a.docx")).thenReturn(true);
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/files/2026/aa/a.docx"))
+                .andExpect(status().isNoContent());
+
+        verify(deletionService).deleteByFileId("2026/aa/a.docx");
+    }
+
+    @Test
+    @DisplayName("V2 DELETE 手工删除：未上传过 → 404")
+    void delete_unknown_returns404() throws Exception {
+        when(deletionService.deleteByFileId("nope")).thenReturn(false);
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/files/nope"))
+                .andExpect(status().isNotFound());
     }
 }

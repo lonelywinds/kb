@@ -71,8 +71,8 @@ public class DocVersionService {
         return repo.findById(normalize(filename));
     }
 
-    /** doc_key 归一：trim + lowercase（null 安全）。 */
-    static String normalize(String filename) {
+    /** doc_key 归一：trim + lowercase（null 安全）。删除同步/清理侧共用。 */
+    public static String normalize(String filename) {
         return filename == null ? "" : filename.trim().toLowerCase();
     }
 }
