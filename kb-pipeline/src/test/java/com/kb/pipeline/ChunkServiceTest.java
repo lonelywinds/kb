@@ -27,7 +27,7 @@ class ChunkServiceTest {
     @Test
     @DisplayName("H3章/H4节/H5题目三层结构：H3/H4 各自单独成块，内容按 H5 切块，路径=章 > 节，id 格式稳定")
     void h3h4h5_hierarchy_cutsAtH5() {
-        List<Chunk> chunks = service.chunk(List.of(
+        List<Chunk> chunks = service.chunk("f-doc1", List.of(
                 node(0, "heading", 3, "第1章", null),
                 node(1, "heading", 4, "1.1 节", null),
                 node(2, "heading", 5, "题目A", null),
@@ -45,13 +45,13 @@ class ChunkServiceTest {
         assertThat(chunks.get(2).text()).contains("## 题目A").contains("内容A");
         assertThat(chunks.get(2).sectionPath()).isEqualTo("第1章 > 1.1 节");
         assertThat(chunks.get(3).text()).contains("## 题目B").contains("内容B");
-        assertThat(chunks).allMatch(c -> c.id().matches("^c\\d{5}_[0-9a-f]{1,6}$"));
+        assertThat(chunks).allMatch(c -> c.id().matches("^c\\d{5}_[0-9a-f]{12}$"));
     }
 
     @Test
     @DisplayName("H3 后无 H4：section_path 只含章名，不带 ' > ' 尾巴")
     void h3_withoutH4_sectionPathIsChapterOnly() {
-        List<Chunk> chunks = service.chunk(List.of(
+        List<Chunk> chunks = service.chunk("f-doc1", List.of(
                 node(0, "heading", 3, "第2章", null),
                 node(1, "text", null, "无节正文", null)));
 
@@ -63,7 +63,7 @@ class ChunkServiceTest {
     @Test
     @DisplayName("低于切块层级的标题（H1/H2）并入当前块，不触发切块")
     void lowLevelHeading_mergedNotCut() {
-        List<Chunk> chunks = service.chunk(List.of(
+        List<Chunk> chunks = service.chunk("f-doc1", List.of(
                 node(0, "heading", 3, "第3章", null),
                 node(1, "heading", 4, "3.1 节", null),
                 node(2, "heading", 2, "低层级标题", null),
@@ -81,7 +81,7 @@ class ChunkServiceTest {
     @DisplayName("OCR 文本 ≥50 字：描述以 [图: ...] 并入块正文，images 元数据记录路径")
     void image_withDenseOcr_merged() {
         String ocr = "图".repeat(60); // ≥ OCR_MIN_CHARS，进入合并库
-        List<Chunk> chunks = service.chunk(
+        List<Chunk> chunks = service.chunk("f-doc1", 
                 List.of(
                         node(0, "heading", 3, "第4章", null),
                         node(1, "heading", 4, "4.1 节", null),
@@ -97,7 +97,7 @@ class ChunkServiceTest {
     @Test
     @DisplayName("无描述图片不产正文，但 images 路径保留在所在块元数据")
     void imageOnly_noDesc_keepsMetadata() {
-        List<Chunk> chunks = service.chunk(List.of(
+        List<Chunk> chunks = service.chunk("f-doc1", List.of(
                 node(0, "heading", 3, "第6章", null),
                 node(1, "heading", 4, "6.1 节", null),
                 node(2, "image", null, "", "images/img_00001_c.png")));
@@ -113,7 +113,7 @@ class ChunkServiceTest {
     @DisplayName("超 800 字的块不按目标粒度硬切（嵌入硬上限 1700 内保留题目完整性）")
     void overlongChunk_notSplit() {
         String longText = "字".repeat(900);
-        List<Chunk> chunks = service.chunk(List.of(
+        List<Chunk> chunks = service.chunk("f-doc1", List.of(
                 node(0, "heading", 3, "第7章", null),
                 node(1, "heading", 4, "7.1 节", null),
                 node(2, "heading", 5, "题目", null),
@@ -135,7 +135,7 @@ class ChunkServiceTest {
             nodes.add(node(idx++, "text", null, "段" + i + "：" + "字".repeat(300), null));
         }
 
-        List<Chunk> chunks = service.chunk(nodes);
+        List<Chunk> chunks = service.chunk("f-doc1", nodes);
 
         // 每段估长 ~311（303 字 + 8），上限 1700 → 首片含题目+5 段、余片各 5 段 → 30 段拆 6 片
         assertThat(chunks).hasSize(8); // H3 孤儿 + H4 孤儿 + 6 个拆分块
@@ -151,13 +151,30 @@ class ChunkServiceTest {
     }
 
     @Test
+    @DisplayName("跨文档同章节路径不撞 id（文档盐）：同 nodes 不同 fileId → id 全不同；同 fileId 重跑 → id 稳定")
+    void sameNodes_differentFileId_distinctIds() {
+        List<DocNode> nodes = List.of(
+                node(0, "heading", 3, "版本机制测试文档", null),
+                node(1, "text", null, "内容", null));
+
+        List<Chunk> a = service.chunk("2026-12-29/aaa/版本测试.docx", nodes);
+        List<Chunk> b = service.chunk("2026-12-29/bbb/版本测试.docx", nodes);
+        List<Chunk> aAgain = service.chunk("2026-12-29/aaa/版本测试.docx", nodes);
+
+        // 2026-12-29 事故钉子：旧算法 id 只含章节路径+序号，三个同构文档主键全撞，
+        // 清旧版 delete 按 PK 连带删新版行（E2E 三块全灭）。加盐后必须全不同。
+        assertThat(a.get(0).id()).isNotEqualTo(b.get(0).id());
+        assertThat(a.get(0).id()).isEqualTo(aAgain.get(0).id()); // 同文档重跑稳定
+    }
+
+    @Test
     @DisplayName("单个超长文本节点（无标题长文/超长表格）按行聚合二次切，题目并入首片，不产超限块")
     void singleGiantNode_splitByLines() {
         List<String> lines = new ArrayList<>();
         for (int i = 0; i < 40; i++) {
             lines.add("行" + i + "：" + "内".repeat(200));
         }
-        List<Chunk> chunks = service.chunk(List.of(
+        List<Chunk> chunks = service.chunk("f-doc1", List.of(
                 node(0, "heading", 3, "第9章", null),
                 node(1, "heading", 4, "9.1 节", null),
                 node(2, "heading", 5, "长节", null),

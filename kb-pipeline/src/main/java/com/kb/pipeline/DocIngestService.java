@@ -53,7 +53,7 @@ public class DocIngestService {
     public void ingest(MinioStorageService.DownloadedFile file) {
         var parsed = parseService.parse(file.stream(), file.filename());
         Map<String, String> imageText = loadDescFromDb(file.fileId());
-        List<Chunk> chunks = chunkService.chunk(parsed.nodes(), imageText);
+        List<Chunk> chunks = chunkService.chunk(file.fileId(), parsed.nodes(), imageText);
         List<Document> docs = chunks.stream()
                 .map(c -> new Document(c.id(), c.text(), Map.of(
                         "chunk_id", c.id(),

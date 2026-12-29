@@ -3,9 +3,13 @@ package com.kb.pipeline;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.nio.charset.StandardCharsets;
 
 /**
  * 切块服务：DocNode 序列 → Chunk 列表（纯函数，无 IO）。
@@ -51,15 +55,21 @@ public class ChunkService {
     static final int CUT_LEVEL = 5;
 
     /** 切块（无图片描述）。 */
-    public List<Chunk> chunk(List<DocNode> nodes) {
-        return chunk(nodes, Map.of());
+    public List<Chunk> chunk(String fileId, List<DocNode> nodes) {
+        return chunk(fileId, nodes, Map.of());
     }
 
     /**
      * 切块。imageText：key=图片相对路径（与 DocNode.imagePath 完全一致），value=描述文本
      * （v4 起唯一来源=kb_image.vl_desc，阶段B从 DB 读，旁挂 jsonl 已退役）。
+     *
+     * fileId 参与 chunk id 计算（文档盐）：id 原为「序号+hash(章节路径+起始index)」，不含
+     * 文档标识——不同文档同章节路径（如都叫"第一章 概述"）同序号即主键相撞。Milvus 主键
+     * 相撞的行在按 file_id 删除（delete 收集主键后打删标）时会被连带删除：2026-12-29 E2E
+     * 实锤，三个同构测试文档的新版块全部被自己的"清旧版"逻辑灭口（插入日志在、行数涨、
+     * query 全表扫不到）。加盐后跨文档不撞；同文档同版本重跑 id 仍稳定（盐不变）。
      */
-    public List<Chunk> chunk(List<DocNode> nodes, Map<String, String> imageText) {
+    public List<Chunk> chunk(String fileId, List<DocNode> nodes, Map<String, String> imageText) {
         List<Chunk> chunks = new ArrayList<>();
         String chapter = "";                      // H3 路径
         String section = "";                      // H4 路径
@@ -70,20 +80,20 @@ public class ChunkService {
             if ("heading".equals(n.type()) && n.level() != null) {
                 int lv = n.level();
                 if (lv == PATH_TOP_LEVEL) {            // H3 新章：刷出当前块，重置路径
-                    flush(chunks, bucket, path(chapter, section), bucketStart, imageText);
+                    flush(fileId, chunks, bucket, path(chapter, section), bucketStart, imageText);
                     bucket = new ArrayList<>();
                     chapter = n.text();
                     section = "";
                     bucketStart = n.index();
                     bucket.add(n);
                 } else if (lv == PATH_TOP_LEVEL + 1) { // H4 新节：刷出当前块，只更新节
-                    flush(chunks, bucket, path(chapter, section), bucketStart, imageText);
+                    flush(fileId, chunks, bucket, path(chapter, section), bucketStart, imageText);
                     bucket = new ArrayList<>();
                     section = n.text();
                     bucketStart = n.index();
                     bucket.add(n);
                 } else if (lv >= CUT_LEVEL) {          // H5/H6 新题目块：刷出当前块，路径不变
-                    flush(chunks, bucket, path(chapter, section), bucketStart, imageText);
+                    flush(fileId, chunks, bucket, path(chapter, section), bucketStart, imageText);
                     bucket = new ArrayList<>();
                     bucketStart = n.index();
                     bucket.add(n);
@@ -96,7 +106,7 @@ public class ChunkService {
                 bucket.add(n);
             }
         }
-        flush(chunks, bucket, path(chapter, section), bucketStart, imageText);
+        flush(fileId, chunks, bucket, path(chapter, section), bucketStart, imageText);
         return chunks;
     }
 
@@ -104,7 +114,19 @@ public class ChunkService {
         return section.isEmpty() ? chapter : chapter + " > " + section;
     }
 
-    private void flush(List<Chunk> chunks, List<DocNode> bucket, String sectionPath,
+    /** 块 id 的文档域哈希：SHA-256(fileId#路径#起始index) 截 12 hex（48bit，600 块生日碰撞 ~1e-9）。 */
+    private static String docScopeHash(String fileId, String sectionPath, int startIdx) {
+        try {
+            var md = MessageDigest.getInstance("SHA-256");
+            md.update((fileId + "#" + sectionPath + "#" + startIdx)
+                    .getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(md.digest()).substring(0, 12);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("JVM 必有 SHA-256", e);
+        }
+    }
+
+    private void flush(String fileId, List<Chunk> chunks, List<DocNode> bucket, String sectionPath,
                        int startIdx, Map<String, String> imageText) {
         if (bucket.isEmpty()) return;
         List<List<DocNode>> parts = splitBucket(bucket);
@@ -126,10 +148,11 @@ public class ChunkService {
             }
             String text = sb.toString().strip();
             if (text.isBlank()) continue;
-            // 稳定ID：序号 + (章节路径+起始index) 的 hash——同文档重跑 id 不变；
+            // 稳定ID：序号 + (fileId+章节路径+起始index) 的 SHA-256 前 12 hex——同文档同版本
+            // 重跑 id 不变，跨文档不撞（盐=fileId，见 chunk() javadoc 2026-12-29 主键相撞事故）；
             // 超硬上限拆出的子块追加 -sN 后缀（同源可聚合，id 仍稳定）
             String id = "c%05d_%s".formatted(chunks.size(),
-                    Integer.toHexString((sectionPath + startIdx).hashCode() & 0xFFFFFF))
+                    docScopeHash(fileId, sectionPath, startIdx))
                     + (parts.size() > 1 ? "-s" + (i + 1) : "");
             chunks.add(new Chunk(id, text, sectionPath, startIdx, String.join(";", imgs)));
         }
