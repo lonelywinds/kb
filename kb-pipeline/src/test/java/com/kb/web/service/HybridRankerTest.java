@@ -131,4 +131,48 @@ class HybridRankerTest {
         verify(client).score(anyString(), org.mockito.ArgumentMatchers.argThat(
                 texts -> texts.size() == 2)); // 第三块没进精排名单
     }
+
+    @Test
+    @DisplayName("rerankScored 精排生效：top1RerankScore=最终第一名的精排分")
+    void rerankScored_exposesTop1RerankScore() {
+        RerankClient client = mock(RerankClient.class);
+        when(client.score(anyString(), anyList()))
+                .thenReturn(Optional.of(List.of(0.10, 0.50, 0.99)));
+        HybridRanker r = new HybridRanker(60, client, 20);
+        List<SearchHit> candidates = List.of(
+                hit("c00001", "甲", 0.9), hit("c00002", "乙", 0.8), hit("c00003", "丙", 0.7));
+
+        HybridRanker.Ranked ranked = r.rerankScored("q", candidates, 2);
+
+        assertThat(ranked.hits()).extracting(SearchHit::chunkId)
+                .containsExactly("c00003", "c00002");
+        assertThat(ranked.top1RerankScore()).contains(0.99); // 最终 top1（c00003）的精排分
+    }
+
+    @Test
+    @DisplayName("rerankScored 降级：top1RerankScore 为空（拒答门据此走单门回退）")
+    void rerankScored_degraded_emptyScore() {
+        RerankClient client = mock(RerankClient.class);
+        when(client.score(anyString(), anyList())).thenReturn(Optional.empty());
+        HybridRanker r = new HybridRanker(60, client, 20);
+        List<SearchHit> candidates = List.of(
+                hit("c00001", "甲", 0.9), hit("c00002", "乙", 0.8), hit("c00003", "丙", 0.7));
+
+        HybridRanker.Ranked ranked = r.rerankScored("q", candidates, 2);
+
+        assertThat(ranked.hits()).extracting(SearchHit::chunkId)
+                .containsExactly("c00001", "c00002"); // RRF 序原样
+        assertThat(ranked.top1RerankScore()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("rerankScored 候选直通（≤topK 不精排）：top1RerankScore 为空")
+    void rerankScored_fewCandidates_emptyScore() {
+        HybridRanker.Ranked ranked = ranker.rerankScored("q",
+                List.of(hit("c00002", "乙", 0.8), hit("c00001", "甲", 0.9)), 5);
+
+        assertThat(ranked.hits()).extracting(SearchHit::chunkId)
+                .containsExactly("c00001", "c00002");
+        assertThat(ranked.top1RerankScore()).isEmpty();
+    }
 }

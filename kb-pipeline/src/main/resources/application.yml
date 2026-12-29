@@ -141,3 +141,15 @@ kb:
                                # 实测（2026-12-14）：sidecar GPU fp16 20 块×472 字=3.0s 稳态，
                                # 4s 封顶留裕量；曾试 PT2S 会把正常调用打到降级
       candidates: 20           # 进精排的候选数（RRF 融合后取前 N 送精排，再截 topK）
+    refusal:                   # 拒答门·rr 主判（2026-12-29 标定，tools/refusal_gate_probe.py 可复跑）：
+                               # 拒 = top1 精排分 < 0.15（一票否决，vec 不救场）；
+                               # 精排降级（sidecar 挂/候选直通）退单门 vec < 0.46。
+                               # 为什么 rr 主判：rr 跨池跨轮稳定（库外≤0.139 vs direct≥0.956 峡谷），
+                               # 而 vec 在 0.45 边界受 HNSW 池非确定性晃动（量子纠缠实测 vec≥0.45
+                               # ∧rr=0.0029，双弱门漏放后改主判）。
+                               # 已知代价：guard 3 个检索本就 MISS 的白话题（rr 0.045~0.112）被拒
+                               # ——快而诚实的拒答优于慢而错误的硬答；查询改写上线后自然回升过门。
+                               # 只作用于 ask；search 保持裸检索供评估。rr 裕量仅 0.010（0.1399 vs 0.15）。
+      enabled: true
+      vec-threshold: 0.46
+      rerank-threshold: 0.15

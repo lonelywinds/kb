@@ -20,9 +20,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * RagService 编排单测：四组件全 mock（ChatClient deep stubs）。
+ * RagService 编排单测：四组件全 mock（ChatClient deep stubs）+ 真实 RefusalGate（纯逻辑）。
  * 钉行为：编排链调用序与参数 / topK clamp / ask 的 prompt 组装 / sources=实际进 prompt 的块 /
- * 空检索占位路径。
+ * 空检索占位路径 / 拒答门·rr 主判（精排弱拒不喂 LLM、降级单门拒、vec 弱不单独拒）。
  */
 class RagServiceTest {
 
@@ -42,7 +42,8 @@ class RagServiceTest {
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
         when(builder.defaultOptions(any())).thenReturn(builder);
         when(builder.build()).thenReturn(chatClient);
-        service = new RagService(retriever, ranker, assembler, builder, 5, 20);
+        service = new RagService(retriever, ranker, assembler,
+                new RefusalGate(true, 0.46, 0.15), builder, 5, 20);
     }
 
     @Test
@@ -78,7 +79,8 @@ class RagServiceTest {
     @DisplayName("ask 编排：检索→组装→生成，sources=组装器实际带入的块")
     void ask_usesAssembledContextAndReturnsSources() {
         when(retriever.recall(eq("q1"), anyInt())).thenReturn(List.of());
-        when(ranker.rerank(eq("q1"), any(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(eq("q1"), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(), java.util.Optional.of(0.99)));
         SearchHit used = SearchHit.of("c00001_ab", "f", "s", "进prompt的块", 0.9);
         when(assembler.assemble(any())).thenReturn(
                 new ContextAssembler.Assembled("[来源1] ... 进prompt的块", List.of(used), 0));
@@ -104,7 +106,8 @@ class RagServiceTest {
     @DisplayName("空检索：prompt 用占位说明，LLM 据此如实答无")
     void ask_emptySearch_placeholderPrompt() {
         when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
-        when(ranker.rerank(anyString(), any(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(), java.util.Optional.empty()));
         when(assembler.assemble(any())).thenReturn(new ContextAssembler.Assembled("", List.of(), 0));
         when(chatClient.prompt().system(anyString()).user(anyString()).call().content())
                 .thenReturn("知识库中没有相关内容");
@@ -123,7 +126,8 @@ class RagServiceTest {
     @DisplayName("system 指令钉死：仅依据资料+注明来源+不足答无（防编造）")
     void ask_systemPromptGrounding() {
         when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
-        when(ranker.rerank(anyString(), any(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(), java.util.Optional.empty()));
         when(assembler.assemble(any())).thenReturn(new ContextAssembler.Assembled("", List.of(), 0));
         when(chatClient.prompt().system(anyString()).user(anyString()).call().content())
                 .thenReturn("x");
@@ -133,5 +137,68 @@ class RagServiceTest {
         ArgumentCaptor<String> sys = ArgumentCaptor.forClass(String.class);
         verify(chatClient.prompt(), org.mockito.Mockito.times(2)).system(sys.capture());
         assertThat(sys.getAllValues().get(1)).contains("仅依据").contains("不要编造");
+    }
+
+    @Test
+    @DisplayName("拒答门 rr 弱：向量弱+精排弱 → 不喂 LLM，固定话术+refused=true+sources 空")
+    void ask_bothWeak_refusedWithoutLlm() {
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt())).thenReturn(
+                new HybridRanker.Ranked(List.of(SearchHit.of("c1", "f", "s", "库外近邻块", 0.35)),
+                        java.util.Optional.of(0.01)));
+
+        RagService.Answer ans = service.ask("量子纠缠的基本原理是什么", null);
+
+        assertThat(ans.refused()).isTrue();
+        assertThat(ans.answer()).contains("知识库").contains("没有");
+        assertThat(ans.sources()).isEmpty();
+        verify(chatClient, never()).prompt(); // 双弱：LLM 一次都不调（省冷启动+生成）
+    }
+
+    @Test
+    @DisplayName("拒答降级单门：精排不可用（sidecar 挂）+向量弱 → 仍拒")
+    void ask_degradedVecWeak_refused() {
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt())).thenReturn(
+                new HybridRanker.Ranked(List.of(SearchHit.of("c1", "f", "s", "块", 0.40)),
+                        java.util.Optional.empty()));
+
+        RagService.Answer ans = service.ask("欧洲杯冠军是谁", null);
+
+        assertThat(ans.refused()).isTrue();
+        verify(chatClient, never()).prompt();
+    }
+
+    @Test
+    @DisplayName("rr 主判一票否决：向量强（0.52）但精排极弱（0.0029）→ 拒（量子纠缠漏放实例）")
+    void ask_vecStrongRrWeak_refused() {
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt())).thenReturn(
+                new HybridRanker.Ranked(List.of(SearchHit.of("c1", "f", "s", "库外近邻块", 0.52)),
+                        java.util.Optional.of(0.0029)));
+
+        RagService.Answer ans = service.ask("量子纠缠的基本原理是什么", null);
+
+        assertThat(ans.refused()).isTrue();
+        verify(chatClient, never()).prompt();
+    }
+
+    @Test
+    @DisplayName("单弱放行：向量弱但精排强 → 照常走 LLM，refused=false")
+    void ask_vecWeakRrStrong_passesGate() {
+        SearchHit hit = SearchHit.of("c1", "f", "s", "弱向量但强相关的块", 0.35);
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(hit), java.util.Optional.of(0.90)));
+        when(assembler.assemble(any())).thenReturn(
+                new ContextAssembler.Assembled("[来源1] 弱向量但强相关的块", List.of(hit), 0));
+        when(chatClient.prompt().system(anyString()).user(anyString()).call().content())
+                .thenReturn("正经回答");
+
+        RagService.Answer ans = service.ask("q", null);
+
+        assertThat(ans.refused()).isFalse();
+        assertThat(ans.answer()).isEqualTo("正经回答");
+        assertThat(ans.sources()).containsExactly(hit);
     }
 }

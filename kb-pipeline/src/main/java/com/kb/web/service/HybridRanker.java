@@ -45,10 +45,19 @@ public class HybridRanker {
         this.rerankCandidates = rerankCandidates;
     }
 
-    /** 两级重排：RRF 融合 → 前 rerankCandidates 送精排 → topK。 */
+    /** 两级重排结果：hits=最终 topK；top1RerankScore=最终第一名的精排分（降级/直通为空，拒答门用）。 */
+    public record Ranked(List<SearchHit> hits, Optional<Double> top1RerankScore) {
+    }
+
+    /** 两级重排（不带分数视图）：search 等只需命中序的调用方用。 */
     public List<SearchHit> rerank(String query, List<SearchHit> candidates, int topK) {
+        return rerankScored(query, candidates, topK).hits();
+    }
+
+    /** 两级重排（带最终 top1 精排分）：ask 走这条，喂拒答双弱门。 */
+    public Ranked rerankScored(String query, List<SearchHit> candidates, int topK) {
         if (candidates.size() <= topK) {
-            return candidates.stream().sorted().toList();
+            return new Ranked(candidates.stream().sorted().toList(), Optional.empty());
         }
         List<SearchHit> fused = fusedRank(query, candidates);
         List<SearchHit> shortlist = fused.stream().limit(rerankCandidates).toList();
@@ -77,11 +86,11 @@ public class HybridRanker {
         return scored.stream().map(Scored::hit).toList();
     }
 
-    /** 第二级：cross-encoder 精排；降级（空分）回退 RRF 序。 */
-    private List<SearchHit> crossEncoderRank(String query, List<SearchHit> shortlist, int topK) {
+    /** 第二级：cross-encoder 精排；降级（空分）回退 RRF 序。top1 精排分随结果带出。 */
+    private Ranked crossEncoderRank(String query, List<SearchHit> shortlist, int topK) {
         Optional<List<Double>> scores = rerankClient.score(query, texts(shortlist));
         if (scores.isEmpty()) {
-            return shortlist.stream().limit(topK).toList();
+            return new Ranked(shortlist.stream().limit(topK).toList(), Optional.empty());
         }
         record Pair(SearchHit hit, double score, int rrfRank) {
         }
@@ -91,7 +100,8 @@ public class HybridRanker {
         }
         pairs.sort(Comparator.comparingDouble(Pair::score).reversed()
                 .thenComparingInt(Pair::rrfRank)); // 同分稳定：RRF 序优先
-        return pairs.stream().map(Pair::hit).limit(topK).toList();
+        return new Ranked(pairs.stream().map(Pair::hit).limit(topK).toList(),
+                pairs.isEmpty() ? Optional.empty() : Optional.of(pairs.get(0).score()));
     }
 
     private static List<String> texts(List<SearchHit> hits) {

@@ -65,7 +65,7 @@ class SearchControllerTest {
     void ask_returnsAnswerWithSources() throws Exception {
         SearchHit src = SearchHit.of("c00002_cd", "f/1.docx", "第二节", "表格内容", 0.9);
         when(ragService.ask("表格里有什么", 3))
-                .thenReturn(new RagService.Answer("表格里有什么", "表格里有测试数据", List.of(src)));
+                .thenReturn(new RagService.Answer("表格里有什么", "表格里有测试数据", List.of(src), false));
 
         mvc.perform(get("/api/ask").param("q", "表格里有什么").param("topK", "3"))
                 .andExpect(status().isOk())
