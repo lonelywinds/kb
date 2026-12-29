@@ -48,6 +48,7 @@ public class DocIngestService {
     private final VectorStore vectorStore;
     private final KbImageRepository imageRepo;
     private final KbDocumentRepository docRepo;
+    private final DocVersionService versionService;
 
     public void ingest(MinioStorageService.DownloadedFile file) {
         var parsed = parseService.parse(file.stream(), file.filename());
@@ -82,10 +83,27 @@ public class DocIngestService {
         return Map.copyOf(desc);
     }
 
-    /** 入库落定后置终态：有 failed_final（缺失图）→ degraded 降级入库，否则 ready。 */
+    /**
+     * 入库落定后置终态：有 failed_final（缺失图）→ degraded 降级入库，否则 ready。
+     *
+     * 版本自查（V1）：落终态前对台账——同名逻辑文档的当前版已不是我（上传了更新版），
+     * 则本次入库是过期旧版：置 superseded + 清块退场，不置 ready（块刚插过先删掉）。
+     * 我若是当前版 → 正常置终态，并顺带清同名的旧版代次（先入后删：我已成，旧版可清）。
+     */
     private void markIngested(String fileId) {
         LocalDateTime now = LocalDateTime.now();
         docRepo.findById(fileId).ifPresent(doc -> {
+            var newer = versionService.current(doc.getFilename())
+                    .filter(v -> !v.getFileId().equals(fileId));
+            if (newer.isPresent()) {
+                doc.setStatus(DocStatus.SUPERSEDED);
+                doc.setUpdatedAt(now);
+                docRepo.save(doc);
+                vectorStore.delete("file_id == '" + fileId + "'");
+                imageRepo.deleteByFileId(fileId);
+                log.info("旧版退场（被 v{} 取代，块已清）: file={}", newer.get().getVersion(), fileId);
+                return;
+            }
             boolean degraded = doc.getFailedImages() > 0;
             doc.setStatus(degraded ? DocStatus.DEGRADED : DocStatus.READY);
             doc.setUpdatedAt(now);
@@ -93,6 +111,27 @@ public class DocIngestService {
             if (degraded) {
                 log.warn("文档降级入库（有缺失图）: file={} failed_images={}", fileId, doc.getFailedImages());
             }
+            purgeSupersededSiblings(fileId, doc.getFilename(), now);
         });
+    }
+
+    /** 清同逻辑文档的旧代次行：仍在管道中的跳过（其 markIngested 自查自清），终态的删块退场。 */
+    private void purgeSupersededSiblings(String currentFileId, String filename, LocalDateTime now) {
+        for (KbDocument old : docRepo.findAllByNormalizedName(filename)) {
+            if (old.getFileId().equals(currentFileId) || old.getStatus() == DocStatus.SUPERSEDED) {
+                continue;
+            }
+            if (old.getStatus() == DocStatus.PENDING || old.getStatus() == DocStatus.INGESTING
+                    || old.getStatus() == DocStatus.CHUNKING) {
+                continue; // 旧版竟还在管道里（极端竞态）：等它完成时自查退场
+            }
+            var wasStatus = old.getStatus();
+            vectorStore.delete("file_id == '" + old.getFileId() + "'");
+            imageRepo.deleteByFileId(old.getFileId());
+            old.setStatus(DocStatus.SUPERSEDED);
+            old.setUpdatedAt(now);
+            docRepo.save(old);
+            log.info("清理旧版（新版已成，旧版退场）: file={} 旧状态={}", old.getFileId(), wasStatus);
+        }
     }
 }

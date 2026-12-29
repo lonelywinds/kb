@@ -41,6 +41,7 @@ class DocIngestServiceTest {
     private VectorStore vectorStore;
     private KbImageRepository imageRepo;
     private KbDocumentRepository docRepo;
+    private DocVersionService versionService;
     private DocIngestService service;
 
     @BeforeEach
@@ -49,9 +50,10 @@ class DocIngestServiceTest {
         vectorStore = mock(VectorStore.class);
         imageRepo = mock(KbImageRepository.class);
         docRepo = mock(KbDocumentRepository.class);
+        versionService = mock(DocVersionService.class);
         service = new DocIngestService(parseService,
                 new ChunkService(ChunkService.DEFAULT_EMBED_HARD_LIMIT), vectorStore,
-                imageRepo, docRepo);
+                imageRepo, docRepo, versionService);
         // Mockito 默认 findById 返回 null → Optional.empty()：markIngested 空转，不影响入库断言
         when(docRepo.findById(anyString())).thenReturn(Optional.empty());
     }
@@ -193,5 +195,76 @@ class DocIngestServiceTest {
         assertThat(batches).hasSize(2);
         assertThat(batches.get(0)).hasSize(64);
         assertThat(batches.get(1)).hasSize(2);
+    }
+
+    private KbDocument pipelineDoc(String fileId, String filename, DocStatus status) {
+        KbDocument doc = KbDocument.pending(fileId, filename, LocalDateTime.now());
+        doc.setStatus(status);
+        return doc;
+    }
+
+    @Test
+    @DisplayName("V1 过期旧版自清：入库完成时台账当前版已换人 → 置 superseded + 块图全清，不置 ready")
+    void ingest_supersededByNewerVersion_marksSupersededAndCleans() throws Exception {
+        KbDocument doc = pipelineDoc("old/x.docx", "x.docx", DocStatus.CHUNKING);
+        when(docRepo.findById("old/x.docx")).thenReturn(Optional.of(doc));
+        // 台账：x.docx 当前版已指向新 file（v3）
+        when(versionService.current("x.docx")).thenReturn(Optional.of(
+                com.kb.repo.KbDocVersion.of("x.docx", 3, "new/x.docx", "sha", LocalDateTime.now())));
+        when(parseService.parse(any(), any()))
+                .thenReturn(new ParseService.ParseResult(
+                        List.of(new DocNode(0, "text", null, "正文", null)), Map.of()));
+
+        service.ingest(file("old/x.docx"));
+
+        assertThat(doc.getStatus()).isEqualTo(DocStatus.SUPERSEDED);
+        // delete 调用 2 次：ingest 主流程幂等删 1 次 + 退场清块 1 次（同参）
+        verify(vectorStore, times(2)).delete("file_id == 'old/x.docx'");
+        verify(imageRepo).deleteByFileId("old/x.docx");
+    }
+
+    @Test
+    @DisplayName("V1 当前版成功后清旧代次：同 filename 的 READY 旧行 → 删块置 superseded")
+    void ingest_currentVersion_purgesOldSiblings() throws Exception {
+        KbDocument current = pipelineDoc("new/x.docx", "x.docx", DocStatus.CHUNKING);
+        KbDocument oldReady = pipelineDoc("old/x.docx", "x.docx", DocStatus.READY);
+        KbDocument olderReady = pipelineDoc("older/x.docx", "x.docx", DocStatus.DEGRADED);
+        when(docRepo.findById("new/x.docx")).thenReturn(Optional.of(current));
+        when(versionService.current("x.docx")).thenReturn(Optional.of(
+                com.kb.repo.KbDocVersion.of("x.docx", 3, "new/x.docx", "sha", LocalDateTime.now())));
+        when(docRepo.findAllByNormalizedName("x.docx")).thenReturn(List.of(current, oldReady, olderReady));
+        when(parseService.parse(any(), any()))
+                .thenReturn(new ParseService.ParseResult(
+                        List.of(new DocNode(0, "text", null, "正文", null)), Map.of()));
+
+        service.ingest(file("new/x.docx"));
+
+        assertThat(current.getStatus()).isEqualTo(DocStatus.READY); // 当前版正常
+        assertThat(oldReady.getStatus()).isEqualTo(DocStatus.SUPERSEDED);
+        assertThat(olderReady.getStatus()).isEqualTo(DocStatus.SUPERSEDED);
+        verify(vectorStore).delete("file_id == 'old/x.docx'");
+        verify(vectorStore).delete("file_id == 'older/x.docx'");
+        verify(imageRepo).deleteByFileId("old/x.docx");
+        verify(imageRepo).deleteByFileId("older/x.docx");
+    }
+
+    @Test
+    @DisplayName("V1 管道中的旧代次不动：PENDING/CHUNKING 旧行等其完成时自查退场")
+    void ingest_pipelinedSibling_leftAlone() throws Exception {
+        KbDocument current = pipelineDoc("new/x.docx", "x.docx", DocStatus.CHUNKING);
+        KbDocument oldPending = pipelineDoc("old/x.docx", "x.docx", DocStatus.PENDING);
+        when(docRepo.findById("new/x.docx")).thenReturn(Optional.of(current));
+        when(versionService.current("x.docx")).thenReturn(Optional.of(
+                com.kb.repo.KbDocVersion.of("x.docx", 2, "new/x.docx", "sha", LocalDateTime.now())));
+        when(docRepo.findAllByNormalizedName("x.docx")).thenReturn(List.of(current, oldPending));
+        when(parseService.parse(any(), any()))
+                .thenReturn(new ParseService.ParseResult(
+                        List.of(new DocNode(0, "text", null, "正文", null)), Map.of()));
+
+        service.ingest(file("new/x.docx"));
+
+        assertThat(current.getStatus()).isEqualTo(DocStatus.READY);
+        assertThat(oldPending.getStatus()).isEqualTo(DocStatus.PENDING); // 不动
+        verify(vectorStore, never()).delete("file_id == 'old/x.docx'");
     }
 }

@@ -2,7 +2,7 @@ package com.kb.web.controller;
 
 import com.kb.config.kafka.DocIngestTask;
 import com.kb.config.kafka.KbKafkaProducer;
-import com.kb.repo.DocStatus;
+import com.kb.pipeline.DocVersionService;
 import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
 import com.kb.storage.MinioStorageService;
@@ -16,8 +16,13 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -25,7 +30,8 @@ import java.util.Map;
  * 文件上传/列表 API（kb web 服务）。
  *
  * POST /api/files   多文件上传（multipart，单文件上限见 application.yml）——
- *                   只做三件事：MinIO 存文件、INSERT kb_document(pending)、发 kb-doc-image
+ *                   版本台账判定（V1：同 sha 幂等跳过 / 变更推进版本）后：
+ *                   MinIO 存文件、INSERT kb_document(pending)、发 kb-doc-image
  *                   拆分事件。图级 VL 推进由 PipelineScheduler 按 DB 状态机驱动
  *                   （设计见 docs/图级摄取管道设计.md 第三章），本接口不碰文档内容。
  * GET  /api/files   全量列表（含预签名下载 URL，过滤管道内部对象）
@@ -40,10 +46,10 @@ public class FileController {
     private final MinioStorageService storage;
     private final KbKafkaProducer kbKafkaProducer;
     private final KbDocumentRepository docRepo;
-
+    private final DocVersionService versionService;
 
     @PostMapping
-    public ResponseEntity<?> upload(@RequestParam("files") MultipartFile[] files) throws java.io.IOException {
+    public ResponseEntity<?> upload(@RequestParam("files") MultipartFile[] files) throws IOException {
         if (files == null || files.length == 0) {
             return ResponseEntity.badRequest().body(Map.of("error", "未选择文件"));
         }
@@ -52,9 +58,23 @@ public class FileController {
             LocalDateTime now = LocalDateTime.now();
             for (MultipartFile f : files) {
                 if (f.isEmpty()) continue;
-                String fileId = storage.upload(f.getOriginalFilename(), f.getSize(), f.getInputStream());
-                docRepo.save(KbDocument.pending(fileId, f.getOriginalFilename(), now));
-                tasks.add(new DocIngestTask(fileId, f.getOriginalFilename()));
+                String filename = f.getOriginalFilename();
+                String sha = sha256(f);
+                // 内容未变快查：省 MinIO 白传 + 整条管道重跑（并发窄窗由 advanceOrInit 兜底）
+                var current = versionService.current(filename)
+                        .filter(v -> sha != null && sha.equals(v.getSha256()));
+                if (current.isPresent()) {
+                    log.info("内容未变跳过上传: {} v{}", filename, current.get().getVersion());
+                    continue;
+                }
+                String fileId = storage.upload(filename, f.getSize(), f.getInputStream());
+                var decision = versionService.advanceOrInit(filename, fileId, sha);
+                if (decision.type() == DocVersionService.Decision.Type.SKIP) {
+                    log.warn("并发窄窗跳过（对象已传 MinIO 成孤儿，可忽略）: {} file={}", filename, fileId);
+                    continue;
+                }
+                docRepo.save(KbDocument.pending(fileId, filename, now));
+                tasks.add(new DocIngestTask(fileId, filename));
             }
             if (!tasks.isEmpty()) {
                 kbKafkaProducer.sendDocImage(tasks);
@@ -72,5 +92,20 @@ public class FileController {
         return storage.list().stream()
                 .filter(f -> !f.object().contains("/images/"))
                 .toList();
+    }
+
+    /** 流式 SHA-256（285MB 文档不落内存）；算不出（IO 异常）返回 null——null 视为永远不同，必然走管道。 */
+    private String sha256(MultipartFile f) {
+        try (InputStream in = f.getInputStream()) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) {
+                md.update(buf, 0, n);
+            }
+            return HexFormat.of().formatHex(md.digest());
+        } catch (IOException | NoSuchAlgorithmException e) {
+            log.warn("上传件 sha256 计算失败（按无指纹处理）: {} cause={}", f.getOriginalFilename(), e.getMessage());
+            return null;
+        }
     }
 }

@@ -10,7 +10,12 @@ package com.kb.repo;
  *   → ready    （入库完成，无 failed_final）
  *   → degraded （入库完成，有 failed_final ≤ 30%，降级入库）
  *   → failed   （failed_final 占比 > 30%，不入库）
+ *
+ * 版本机制（V1）终态分支：markIngested 落终态前自查版本台账——同名逻辑文档的
+ * 当前版已换人 → 置 superseded 并清块退场（不置 ready）；新版 markIngested
+ * 成功时也会顺带清同名的旧版行。终态集合因此扩为
+ * { ready, degraded, failed, superseded, deleted }。
  */
 public enum DocStatus {
-    PENDING, INGESTING, CHUNKING, READY, DEGRADED, FAILED
+    PENDING, INGESTING, CHUNKING, READY, DEGRADED, FAILED, SUPERSEDED, DELETED
 }

@@ -2,8 +2,10 @@ package com.kb.web.controller;
 
 import com.kb.config.kafka.DocIngestTask;
 import com.kb.config.kafka.KbKafkaProducer;
+import com.kb.pipeline.DocVersionService;
 import com.kb.repo.DocStatus;
 import com.kb.repo.KbDocumentRepository;
+import com.kb.repo.KbDocVersion;
 import com.kb.storage.MinioStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -14,7 +16,12 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -41,6 +48,7 @@ class FileControllerTest {
     private MinioStorageService storage;
     private KbKafkaProducer producer;
     private KbDocumentRepository docRepo;
+    private DocVersionService versionService;
     private MockMvc mvc;
 
     @BeforeEach
@@ -48,7 +56,13 @@ class FileControllerTest {
         storage = mock(MinioStorageService.class);
         producer = mock(KbKafkaProducer.class);
         docRepo = mock(KbDocumentRepository.class);
-        mvc = MockMvcBuilders.standaloneSetup(new FileController(storage, producer, docRepo)).build();
+        versionService = mock(DocVersionService.class);
+        // 默认无台账行 + 推进返回 INIT：多数上传测试走「全新文档」路径
+        when(versionService.advanceOrInit(anyString(), anyString(), any()))
+                .thenReturn(new DocVersionService.Decision(
+                        DocVersionService.Decision.Type.INIT, "k", 1, null));
+        mvc = MockMvcBuilders.standaloneSetup(
+                new FileController(storage, producer, docRepo, versionService)).build();
     }
 
     private MockMultipartFile part(String filename, byte[] content) {
@@ -173,5 +187,75 @@ class FileControllerTest {
         verify(docRepo).save(captor.capture());
         assertThat(captor.getValue().getFileId()).isEqualTo("2026-11-24/abcd1234/a.docx");
         assertThat(captor.getValue().getStatus()).isEqualTo(DocStatus.PENDING);
+    }
+
+    private KbDocVersion currentRow(String sha) {
+        return KbDocVersion.of("a.docx", 2, "2026-11-24/old0000/a.docx", sha, LocalDateTime.now());
+    }
+
+    @Test
+    @DisplayName("V1 内容未变：sha 与台账当前版相同 → 整体跳过（不传 MinIO/不建档/不发事件）")
+    void upload_sameContentAsCurrent_skipsEntirely() throws Exception {
+        // 真实内容 "AAA" 的 sha 与台账一致——上传前快查命中
+        when(versionService.current("a.docx"))
+                .thenReturn(Optional.of(currentRow(shaOf("AAA"))));
+
+        mvc.perform(multipart("/api/files")
+                        .file(part("a.docx", "AAA".getBytes())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploaded").value(0));
+
+        verify(storage, never()).upload(anyString(), anyLong(), any());
+        verify(docRepo, never()).save(any(com.kb.repo.KbDocument.class));
+        verify(producer, never()).sendDocImage(anyList());
+    }
+
+    @Test
+    @DisplayName("V1 版本变更：sha 与台账不同 → 照常建档发事件（version+1 的清理在 markIngested 侧）")
+    void upload_versionAdvance_stillRegistersAndDispatches() throws Exception {
+        when(versionService.current("a.docx"))
+                .thenReturn(Optional.of(currentRow("different-sha")));
+        when(storage.upload(anyString(), anyLong(), any()))
+                .thenReturn("2026-12-29/abcd1234/a.docx");
+        when(versionService.advanceOrInit(anyString(), anyString(), any()))
+                .thenReturn(new DocVersionService.Decision(
+                        DocVersionService.Decision.Type.ADVANCE, "a.docx", 3, "2026-11-24/old0000/a.docx"));
+
+        mvc.perform(multipart("/api/files")
+                        .file(part("a.docx", "AAA".getBytes())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploaded").value(1));
+
+        verify(docRepo).save(any(com.kb.repo.KbDocument.class));
+        verify(producer).sendDocImage(anyList());
+    }
+
+    @Test
+    @DisplayName("V1 并发窄窗：快查未命中但 advanceOrInit 判 SKIP → 不建档不发事件（对象成孤儿，日志说明）")
+    void upload_concurrentSkipWindow_skipsAfterUpload() throws Exception {
+        when(storage.upload(anyString(), anyLong(), any()))
+                .thenReturn("2026-12-29/abcd1234/a.docx");
+        when(versionService.advanceOrInit(anyString(), anyString(), any()))
+                .thenReturn(new DocVersionService.Decision(
+                        DocVersionService.Decision.Type.SKIP, "a.docx", 2, null));
+
+        mvc.perform(multipart("/api/files")
+                        .file(part("a.docx", "AAA".getBytes())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploaded").value(0));
+
+        verify(storage).upload(anyString(), anyLong(), any()); // 白传了 MinIO（窄窗代价）
+        verify(docRepo, never()).save(any(com.kb.repo.KbDocument.class));
+        verify(producer, never()).sendDocImage(anyList());
+    }
+
+    /** 与 FileController.sha256 相同算法（流式 SHA-256），供测试构造同 sha 台账行。 */
+    private static String shaOf(String content) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(content.getBytes()));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
