@@ -20,9 +20,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * RagService 编排单测：四组件全 mock（ChatClient deep stubs）+ 真实 RefusalGate（纯逻辑）。
- * 钉行为：编排链调用序与参数 / topK clamp / ask 的 prompt 组装 / sources=实际进 prompt 的块 /
- * 空检索占位路径 / 拒答门·rr 主判（精排弱拒不喂 LLM、降级单门拒、vec 弱不单独拒）。
+ * RagService 编排单测：组件全 mock（ChatClient deep stubs）+ 真实 RefusalGate/关闭态
+ * QueryRewriter（纯逻辑）。钉行为：编排链调用序与参数 / topK clamp / ask 的 prompt 组装 /
+ * sources=实际进 prompt 的块 / 空检索占位路径 / 拒答门·rr 主判（精排弱拒不喂 LLM、降级
+ * 单门拒、vec 弱不单独拒）/ 两阶段检索（first-pass 弱改写重检、改写只救 recall、失败降级）。
  */
 class RagServiceTest {
 
@@ -41,22 +42,40 @@ class RagServiceTest {
         assembler = mock(ContextAssembler.class);
         cache = mock(AnswerCacheService.class);
         chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
+        service = new RagService(retriever, ranker, assembler,
+                new RefusalGate(true, 0.46, 0.15), cache, disabledRewriter(),
+                chatClientBuilder(), 5, 20, 20);
+    }
+
+    private ChatClient.Builder chatClientBuilder() {
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
         when(builder.defaultOptions(any())).thenReturn(builder);
         when(builder.build()).thenReturn(chatClient);
-        service = new RagService(retriever, ranker, assembler,
-                new RefusalGate(true, 0.46, 0.15), cache, builder, 5, 20);
+        return builder;
+    }
+
+    /** 关闭态真实 rewriter：shouldRewrite 恒 false，两阶段退化为单阶段（现有行为基线）。 */
+    private QueryRewriter disabledRewriter() {
+        return new QueryRewriter(chatClientBuilder(), false, 0.15);
+    }
+
+    /** mock rewriter 的 service 变体：两阶段路径专用。 */
+    private RagService serviceWith(QueryRewriter rewriter) {
+        return new RagService(retriever, ranker, assembler,
+                new RefusalGate(true, 0.46, 0.15), cache, rewriter,
+                chatClientBuilder(), 5, 20, 20);
     }
 
     @Test
-    @DisplayName("search 编排：recall(query, topK) → rerank(query, 候选, topK)")
+    @DisplayName("search 编排：recall(query, topK) → rerankScored(query, 候选, topK)")
     void search_orchestratesRecallAndRank() {
         List<SearchHit> recalled = List.of(SearchHit.of("c00001_ab", "f", "s", "t", 0.9));
         List<SearchHit> ranked = List.of(SearchHit.of("c00002_cd", "f", "s", "t2", 0.8));
         when(retriever.recall("怎么部署", 5)).thenReturn(recalled);
-        when(ranker.rerank("怎么部署", recalled, 5)).thenReturn(ranked);
+        when(ranker.rerankScored("怎么部署", recalled, 5))
+                .thenReturn(new HybridRanker.Ranked(ranked, java.util.Optional.empty()));
 
-        assertThat(service.search("怎么部署", null)).isSameAs(ranked);
+        assertThat(service.search("怎么部署", null)).containsExactlyElementsOf(ranked);
         verify(retriever).recall("怎么部署", 5); // topK null → 默认 5
     }
 
@@ -64,7 +83,8 @@ class RagServiceTest {
     @DisplayName("topK clamp：null→5、0/负→5、超上限→20、合法值透传")
     void search_clampsTopK() {
         when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
-        when(ranker.rerank(anyString(), any(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(), java.util.Optional.empty()));
 
         service.search("q", null);
         service.search("q", 0);
@@ -248,5 +268,123 @@ class RagServiceTest {
 
         verify(cache, never()).get(anyString());
         verify(cache, never()).put(any());
+    }
+
+    // ==================== 两阶段检索（查询改写，2026-12-30） ====================
+
+    @Test
+    @DisplayName("两阶段救回：first-pass 精排弱拒 → 改写重召回 → 过门走 LLM（recall×2、精排×2）")
+    void ask_firstPassWeak_rewrittenSecondPass_answers() {
+        QueryRewriter rewriter = mock(QueryRewriter.class);
+        SearchHit junk = SearchHit.of("c00001_ab", "f", "s", "库外近邻块", 0.35);
+        SearchHit gold = SearchHit.of("c00002_xy", "f", "s", "文档概述块", 0.5);
+        when(retriever.recall("这个文档讲的是什么", 5)).thenReturn(List.of(junk));
+        when(retriever.recall("文档 主题 概述", 5)).thenReturn(List.of(gold));
+        when(rewriter.shouldRewrite(any())).thenReturn(true);
+        when(rewriter.rewrite(eq("这个文档讲的是什么"), any()))
+                .thenReturn(java.util.Optional.of("文档 主题 概述"));
+        when(ranker.rerankScored(eq("这个文档讲的是什么"), any(), eq(5)))
+                .thenReturn(new HybridRanker.Ranked(List.of(junk), java.util.Optional.of(0.01)));
+        when(ranker.rerankScoredMulti(eq("这个文档讲的是什么"), any(), eq(5)))
+                .thenReturn(new HybridRanker.Ranked(List.of(gold), java.util.Optional.of(0.90)));
+        when(assembler.assemble(any())).thenReturn(
+                new ContextAssembler.Assembled("[来源1] 文档概述块", List.of(gold), 0));
+        when(chatClient.prompt().system(anyString()).user(anyString()).call().content())
+                .thenReturn("正经回答");
+
+        RagService.Answer ans = serviceWith(rewriter).ask("这个文档讲的是什么", null);
+
+        assertThat(ans.refused()).isFalse();
+        assertThat(ans.answer()).isEqualTo("正经回答");
+        assertThat(ans.sources()).containsExactly(gold);
+        verify(retriever, org.mockito.Mockito.times(2)).recall(anyString(), anyInt());
+        verify(ranker).rerankScored(eq("这个文档讲的是什么"), any(), eq(5)); // first-pass
+        verify(ranker).rerankScoredMulti(eq("这个文档讲的是什么"), any(), eq(5)); // second-pass 主查询仍是原问题
+    }
+
+    @Test
+    @DisplayName("两阶段仍拒：改写重检后精排依旧弱 → refused=true + 缓存拒答 + 不喂 LLM")
+    void ask_secondPassStillWeak_refused() {
+        QueryRewriter rewriter = mock(QueryRewriter.class);
+        SearchHit junk = SearchHit.of("c00001_ab", "f", "s", "块", 0.35);
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of(junk));
+        when(rewriter.shouldRewrite(any())).thenReturn(true);
+        when(rewriter.rewrite(anyString(), any())).thenReturn(java.util.Optional.of("改写"));
+        when(ranker.rerankScored(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(junk), java.util.Optional.of(0.01)));
+        when(ranker.rerankScoredMulti(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(junk), java.util.Optional.of(0.02)));
+
+        RagService.Answer ans = serviceWith(rewriter).ask("量子纠缠", null);
+
+        assertThat(ans.refused()).isTrue();
+        verify(chatClient, never()).prompt();
+        verify(cache).put(any()); // 拒答照常缓存
+    }
+
+    @Test
+    @DisplayName("改写失败/NONE 降级：LLM 挂/空输出 → 跳过 second-pass，first-pass 结果即终判")
+    void ask_rewriteFails_firstPassVerdictStands() {
+        QueryRewriter rewriter = mock(QueryRewriter.class);
+        SearchHit junk = SearchHit.of("c00001_ab", "f", "s", "块", 0.35);
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of(junk));
+        when(rewriter.shouldRewrite(any())).thenReturn(true);
+        when(rewriter.rewrite(anyString(), any())).thenReturn(java.util.Optional.empty());
+        when(ranker.rerankScored(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(junk), java.util.Optional.of(0.01)));
+
+        RagService.Answer ans = serviceWith(rewriter).ask("量子纠缠", null);
+
+        verify(retriever, org.mockito.Mockito.times(1)).recall(anyString(), anyInt()); // 只 first-pass
+        verify(ranker, never()).rerankScoredMulti(anyString(), any(), anyInt());
+        verify(chatClient, never()).prompt();
+        assertThat(ans.refused()).isTrue();
+    }
+
+    @Test
+    @DisplayName("first-pass 过门不改写：正常题零额外开销（rewrite 一次都不调）")
+    void ask_firstPassStrong_noRewrite() {
+        QueryRewriter rewriter = mock(QueryRewriter.class);
+        SearchHit hit = SearchHit.of("c00001_ab", "f", "s", "强相关块", 0.6);
+        when(rewriter.shouldRewrite(any())).thenReturn(false);
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of(hit));
+        when(ranker.rerankScored(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(hit), java.util.Optional.of(0.95)));
+        when(assembler.assemble(any())).thenReturn(
+                new ContextAssembler.Assembled("[来源1] 强相关块", List.of(hit), 0));
+        when(chatClient.prompt().system(anyString()).user(anyString()).call().content())
+                .thenReturn("答");
+
+        assertThat(serviceWith(rewriter).ask("怎么部署", null).refused()).isFalse();
+
+        verify(rewriter, never()).rewrite(anyString(), any());
+        verify(retriever, org.mockito.Mockito.times(1)).recall(anyString(), anyInt());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("second-pass 候选分组：主组=原查询 first-pass 候选，改写组=改写查询召回")
+    void search_secondPass_passesGroupedCandidates() {
+        QueryRewriter rewriter = mock(QueryRewriter.class);
+        SearchHit a = SearchHit.of("c00001_ab", "f", "s", "first 路块", 0.5);
+        SearchHit b = SearchHit.of("c00002_cd", "f", "s", "改写路块", 0.6);
+        when(retriever.recall("白话问题", 5)).thenReturn(List.of(a));
+        when(retriever.recall("术语查询", 20)).thenReturn(List.of(b)); // 改写路捞底深度（topK 独立）
+        when(rewriter.shouldRewrite(any())).thenReturn(true);
+        when(rewriter.rewrite(eq("白话问题"), any())).thenReturn(java.util.Optional.of("术语查询"));
+        when(ranker.rerankScored(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(), java.util.Optional.empty()));
+        when(ranker.rerankScoredMulti(anyString(), any(), anyInt()))
+                .thenReturn(new HybridRanker.Ranked(List.of(), java.util.Optional.empty()));
+
+        serviceWith(rewriter).search("白话问题", null);
+
+        ArgumentCaptor<java.util.Map<String, List<SearchHit>>> groups =
+                ArgumentCaptor.forClass(java.util.Map.class);
+        verify(ranker).rerankScoredMulti(eq("白话问题"), groups.capture(), eq(5));
+        java.util.Map<String, List<SearchHit>> g = groups.getValue();
+        assertThat(g.keySet()).containsExactly("白话问题", "术语查询"); // 组序：原查询组优先
+        assertThat(g.get("白话问题")).containsExactly(a);
+        assertThat(g.get("术语查询")).containsExactly(b);
     }
 }

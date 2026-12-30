@@ -175,4 +175,39 @@ class HybridRankerTest {
                 .containsExactly("c00001", "c00002");
         assertThat(ranked.top1RerankScore()).isEmpty();
     }
+
+    @Test
+    @DisplayName("多查询组间 RRF：同块跨组融合分两路加和居首，去重后 vec 分取跨组最大")
+    void rerankScoredMulti_dedupsAndFusesByRank() {
+        String q1 = "怎么部署 服务";
+        java.util.LinkedHashMap<String, List<SearchHit>> groups = new java.util.LinkedHashMap<>();
+        groups.put(q1, List.of(hit("c00001", "内容甲", 0.90), hit("c00002", "内容乙", 0.80),
+                hit("c00003", "内容丙", 0.70)));
+        groups.put("改写 查询", List.of(hit("c00002", "内容乙", 0.95), hit("c00004", "内容丁", 0.60)));
+
+        HybridRanker.Ranked ranked = ranker.rerankScoredMulti(q1, groups, 2); // 4 唯一块 > 2，走融合
+
+        // c00002 融合分=1/61+1/62（两路排名）> c00001=1/61 —— 组间 RRF 把双路块抬到第一
+        assertThat(ranked.hits()).extracting(SearchHit::chunkId)
+                .containsExactly("c00002", "c00001");
+        assertThat(ranked.hits().get(0).score()).isEqualTo(0.95); // 跨组取最大 vec 分
+        assertThat(ranked.hits()).hasSize(2); // 4 进 2 出：c00002 去重
+    }
+
+    @Test
+    @DisplayName("多查询精排用主查询：cross-encoder 只收主查询的打分请求")
+    void rerankScoredMulti_crossEncoderScoresWithMainQuery() {
+        RerankClient client = mock(RerankClient.class);
+        HybridRanker multiRanker = new HybridRanker(60, client, 20);
+        when(client.score(anyString(), anyList()))
+                .thenReturn(Optional.of(List.of(0.9, 0.8, 0.7, 0.6))); // 4 唯一块 4 个分
+        java.util.LinkedHashMap<String, List<SearchHit>> groups = new java.util.LinkedHashMap<>();
+        groups.put("原问题", List.of(hit("c00001", "甲", 0.9), hit("c00002", "乙", 0.8),
+                hit("c00003", "丙", 0.7)));
+        groups.put("改写词", List.of(hit("c00004", "丁", 0.6)));
+
+        multiRanker.rerankScoredMulti("原问题", groups, 2);
+
+        verify(client).score(org.mockito.ArgumentMatchers.eq("原问题"), anyList()); // 不用改写词打分
+    }
 }

@@ -5,8 +5,10 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -54,14 +56,55 @@ public class HybridRanker {
         return rerankScored(query, candidates, topK).hits();
     }
 
-    /** 两级重排（带最终 top1 精排分）：ask 走这条，喂拒答双弱门。 */
+    /** 两级重排（带最终 top1 精排分）：ask 走这条，喂拒答门。 */
     public Ranked rerankScored(String query, List<SearchHit> candidates, int topK) {
-        if (candidates.size() <= topK) {
-            return new Ranked(candidates.stream().sorted().toList(), Optional.empty());
+        return rerankScoredMulti(query, Map.of(query, candidates), topK);
+    }
+
+    /**
+     * 多查询两级重排（两阶段检索完整入口，2026-12-30）：每个查询组各自 fusedRank
+     * （组内向量+关键词两路 RRF，用组内分数——组内同查询可比），组间按排名 RRF 融合
+     * （1/(rrfK+组内排名) 加和）——排名融合天然免疫跨组分数体系不可比（原查询与改写
+     * 查询的 vec 分不可混排，活体首版教训：混排把 first-pass 边缘 gold 挤出精排池）。
+     * 同块跨组去重，vec 分取各组最大（同一块两查询下的最强信号）。
+     * 精排始终用主查询（原问题）打分——门判与生成的口径不随改写变。
+     *
+     * @param mainQuery      主查询（原问题）：精排与最终序的打分基准
+     * @param candidateGroups 查询→该查询召回的候选；LinkedHashMap 保组序（首组=原查询，同分时优先）
+     */
+    public Ranked rerankScoredMulti(String mainQuery, Map<String, List<SearchHit>> candidateGroups, int topK) {
+        Map<String, SearchHit> byId = new LinkedHashMap<>();
+        Map<String, Double> bestVec = new LinkedHashMap<>();
+        List<List<SearchHit>> orders = new ArrayList<>();
+        for (Map.Entry<String, List<SearchHit>> group : candidateGroups.entrySet()) {
+            List<SearchHit> order = fusedRank(group.getKey(), group.getValue());
+            orders.add(order);
+            for (SearchHit h : order) {
+                byId.putIfAbsent(h.chunkId(), h);
+                bestVec.merge(h.chunkId(), h.score(), Math::max);
+            }
         }
-        List<SearchHit> fused = fusedRank(query, candidates);
+        if (byId.size() <= topK) { // 与单查询直通分支同语义：候选不过量不精排
+            return new Ranked(byId.values().stream().sorted().toList(), Optional.empty());
+        }
+        Map<String, Double> fusedScore = new LinkedHashMap<>();
+        for (List<SearchHit> order : orders) {
+            for (int i = 0; i < order.size(); i++) { // 组内排名从 1 记（+1 与 fusedRank 口径一致）
+                fusedScore.merge(order.get(i).chunkId(), 1.0 / (rrfK + i + 1), Double::sum);
+            }
+        }
+        List<SearchHit> fused = fusedScore.entrySet().stream()
+                .sorted(Comparator.comparingDouble(Map.Entry<String, Double>::getValue).reversed())
+                .map(e -> withScore(byId.get(e.getKey()), bestVec.get(e.getKey())))
+                .toList();
         List<SearchHit> shortlist = fused.stream().limit(rerankCandidates).toList();
-        return crossEncoderRank(query, shortlist, topK);
+        return crossEncoderRank(mainQuery, shortlist, topK);
+    }
+
+    /** 同块换 vec 分（去重时取跨组最大）：record 不可变，建新实例。 */
+    private static SearchHit withScore(SearchHit h, double score) {
+        return h.score() == score ? h : new SearchHit(h.chunkId(), h.fileId(), h.sectionPath(),
+                h.content(), score);
     }
 
     /** 第一级：RRF 融合向量路与关键词路（融合分降序，同分按向量序稳定）。 */

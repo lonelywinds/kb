@@ -6,15 +6,23 @@ import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 检索/RAG 编排（下游"查"域入口，摄取管道的知识库价值出口）。
  *
- * search：向量召回 topK×倍数 → RRF 混合重排 → topK 命中（不调 LLM，快）；
+ * search：向量召回 topK×倍数 → RRF 混合重排 → topK 命中（不调 LLM 生成，快）；
  * ask：search → 拒答门（rr 主判：top1 精排分弱即拒，不喂 LLM，见 RefusalGate）→ context 组装
  *      （相邻合并+保险丝+来源标注）→ qwen3.5 生成，sources = 实际进 prompt 的块
  *      （与回答引用严格一致，可独立核对）。
+ *
+ * 两阶段检索（2026-12-30，见 QueryRewriter）：first-pass 弱（top1 精排分低于
+ * rewrite.trigger-score，与拒答门同源判据）→ LLM 改写 → second-pass 召回 → 候选去重
+ * 合并 → 精排仍用原问题打分。正常题 first-pass 过门零额外开销；白话 meta 题靠改写路
+ * 进候选；库外题付一次改写后仍拒（门语义不变，误报率不涨）。search/ask 共用——
+ * 评估口径即产品口径。
  *
  * 生成模型走 spring.ai.ollama.chat（qwen3.5:4b，16k 窗口，thinking 显式关闭）；
  * context 保险丝同入库侧 embed-hard-limit 思路：物理上限防炸，不做窗口适配。
@@ -35,20 +43,24 @@ public class RagService {
     private final ContextAssembler assembler;
     private final RefusalGate refusalGate;
     private final AnswerCacheService cache;
+    private final QueryRewriter rewriter;
     private final ChatClient chatClient;
     private final int defaultTopK;
     private final int maxTopK;
+    private final int rewriteRecallTopK;
 
     public RagService(VectorRetriever retriever, HybridRanker ranker, ContextAssembler assembler,
-                      RefusalGate refusalGate, AnswerCacheService cache,
+                      RefusalGate refusalGate, AnswerCacheService cache, QueryRewriter rewriter,
                       ChatClient.Builder chatClientBuilder,
                       @Value("${kb.search.top-k:5}") int defaultTopK,
-                      @Value("${kb.search.max-top-k:20}") int maxTopK) {
+                      @Value("${kb.search.max-top-k:20}") int maxTopK,
+                      @Value("${kb.search.rewrite.recall-top-k:20}") int rewriteRecallTopK) {
         this.retriever = retriever;
         this.ranker = ranker;
         this.assembler = assembler;
         this.refusalGate = refusalGate;
         this.cache = cache;
+        this.rewriter = rewriter;
         // qwen3.5 属 thinking-capable 模型：ollama 侧不设 think 即默认开思考（实测 content 为空、
         // 思考吃光 num_predict），此处显式关闭；model/num_ctx 走 yml 全局配置，此处只叠 think。
         this.chatClient = chatClientBuilder
@@ -56,22 +68,53 @@ public class RagService {
                 .build();
         this.defaultTopK = defaultTopK;
         this.maxTopK = maxTopK;
+        this.rewriteRecallTopK = rewriteRecallTopK;
     }
 
     /** RAG 问答结果：answer 为 LLM 生成（拒答时为固定话术），sources 为实际引用的块（可独立核对）。 */
     public record Answer(String question, String answer, List<SearchHit> sources, boolean refused) {
     }
 
-    /** 纯检索：混合重排后的 topK 命中（按向量相似度降序）。不过拒答门（裸检索供评估）。 */
+    /** 纯检索：混合重排后的 topK 命中（按向量相似度降序）。不过拒答门（弱信号照常返回供评估）。 */
     public List<SearchHit> search(String query, Integer topK) {
         int k = clampTopK(topK);
-        List<SearchHit> hits = ranker.rerank(query, retriever.recall(query, k), k);
+        List<SearchHit> candidates = retriever.recall(query, k);
+        HybridRanker.Ranked ranked = rewritePass(query, k, candidates,
+                ranker.rerankScored(query, candidates, k));
+        List<SearchHit> hits = ranked.hits();
         log.info("检索完成: q={} 候选={} 返回={}", query, hits.size() >= k ? ">=" + k : hits.size(), hits.size());
         return hits;
     }
 
     /**
-     * RAG 问答：缓存查 → 检索 → 拒答门 → 组装 → 生成 → 缓存写。
+     * second-pass（两阶段检索后半段）：first-pass 弱 → LLM 改写（带 first-pass 候选的
+     * 章节主题作库内术语反馈；库外问题返回 NONE 即跳过）→ 第二路召回 → 组间排名 RRF
+     * 融合（两路 vec 分不可比，不混排）→ 精排仍用原问题打分（改写只救 recall，门判与
+     * 生成口径不变）。不触发/改写失败都返回 first-pass 结果（增益环故障不阻断主链）。
+     */
+    private HybridRanker.Ranked rewritePass(String query, int k,
+                                            List<SearchHit> firstCandidates,
+                                            HybridRanker.Ranked firstRanked) {
+        if (!rewriter.shouldRewrite(firstRanked)) {
+            return firstRanked;
+        }
+        return rewriter.rewrite(query, firstCandidates).map(rq -> {
+            Map<String, List<SearchHit>> groups = new LinkedHashMap<>();
+            groups.put(query, firstCandidates);
+            // 改写路是捞底性质：召回深度独立于运行 topK（ask 默认 topK=5 只捞 20 候选，
+            // gold 排位深捞不到——活体教训：评估口径 80 候选能救的题运行点必须也能捞）
+            groups.put(rq, retriever.recall(rq, Math.max(k, rewriteRecallTopK)));
+            HybridRanker.Ranked second = ranker.rerankScoredMulti(query, groups, k);
+            log.info("second-pass 完成: q={} 改写={} 候选={} top1精排分={}→{}", query, rq,
+                    firstCandidates.size(),
+                    firstRanked.top1RerankScore().map(s -> String.format("%.4f", s)).orElse("降级"),
+                    second.top1RerankScore().map(s -> String.format("%.4f", s)).orElse("降级"));
+            return second;
+        }).orElse(firstRanked);
+    }
+
+    /**
+     * RAG 问答：缓存查 → 检索（两阶段）→ 拒答门 → 组装 → 生成 → 缓存写。
      * 只有默认 topK（参数 null）走缓存——显式 topK 是评估/调试口径，绕过缓存防污染
      * （不同 k 的答案不同，共享 key 会互相覆盖误命中）。拒答同样缓存（省检索链）。
      */
@@ -84,7 +127,9 @@ public class RagService {
             }
         }
         int k = clampTopK(topK);
-        HybridRanker.Ranked ranked = ranker.rerankScored(question, retriever.recall(question, k), k);
+        List<SearchHit> candidates = retriever.recall(question, k);
+        HybridRanker.Ranked ranked = rewritePass(question, k, candidates,
+                ranker.rerankScored(question, candidates, k));
         List<SearchHit> hits = ranked.hits();
         SearchHit top1 = hits.isEmpty() ? null : hits.get(0);
         log.info("检索完成: q={} 候选={} 返回={} top1精排分={}", question,

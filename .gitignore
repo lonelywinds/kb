@@ -31,3 +31,4 @@ tmp_cp.txt
 .claude/
 .playwright-mcp/
 .mcp.json.tmp
+__pycache__/
