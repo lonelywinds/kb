@@ -15,6 +15,9 @@ public interface KbDocumentRepository extends JpaRepository<KbDocument, String> 
     /** 完成判定遍历 ingesting 文档、停滞扫描 pending 文档。 */
     List<KbDocument> findByStatus(DocStatus status);
 
+    /** 页面文档视图：终态行合并（版本机制上线前的遗留文档走此路径）。 */
+    List<KbDocument> findByStatusIn(List<DocStatus> statuses);
+
     /** pending 停滞超阈值的文档（拆分事件丢失兜底）。 */
     List<KbDocument> findByStatusAndUpdatedAtBefore(DocStatus status, LocalDateTime threshold);
 

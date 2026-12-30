@@ -1,13 +1,21 @@
 package com.kb.pipeline;
 
+import com.kb.repo.DocStatus;
 import com.kb.repo.KbDocVersion;
 import com.kb.repo.KbDocVersionRepository;
+import com.kb.repo.KbDocument;
+import com.kb.repo.KbDocumentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 版本台账推进（V1 版本机制核心）：上传时判定「新文档 / 内容未变 / 版本变更」。
@@ -36,6 +44,7 @@ public class DocVersionService {
     }
 
     private final KbDocVersionRepository repo;
+    private final KbDocumentRepository docRepo;
 
     /**
      * 上传时推进台账。filename 取上传原件名（kb_document.filename 同值），
@@ -69,6 +78,35 @@ public class DocVersionService {
     /** 查某逻辑文档的当前生效版本（删除同步 / 自查用）。 */
     public Optional<KbDocVersion> current(String filename) {
         return repo.findById(normalize(filename));
+    }
+
+    /** 页面文档视图：一逻辑文档一行——名称/状态取 kb_document 当前版行，版本取台账。 */
+    public record DocumentView(String name, String docKey, int version,
+                               String status, String fileId, LocalDateTime updatedAt) {
+    }
+
+    /**
+     * 知识库文档列表（页面用）：台账当前版为主体；台账外终态行（版本机制上线前的
+     * 老文档，如 mini_images）合并为 v1。kb_document 行缺失的台账行（异常态）跳过
+     * 不展示。按更新时间倒序。
+     */
+    public List<DocumentView> listDocuments() {
+        List<DocumentView> out = new ArrayList<>();
+        Set<String> ledgerKeys = new HashSet<>();
+        for (KbDocVersion v : repo.findAll()) {
+            ledgerKeys.add(v.getDocKey());
+            docRepo.findById(v.getFileId())
+                    .ifPresent(d -> out.add(new DocumentView(d.getFilename(), v.getDocKey(),
+                            v.getVersion(), d.getStatus().name(), v.getFileId(), d.getUpdatedAt())));
+        }
+        for (KbDocument d : docRepo.findByStatusIn(List.of(DocStatus.READY, DocStatus.DEGRADED))) {
+            if (ledgerKeys.add(normalize(d.getFilename()))) { // add=false → 台账已覆盖同 key
+                out.add(new DocumentView(d.getFilename(), normalize(d.getFilename()), 1,
+                        d.getStatus().name(), d.getFileId(), d.getUpdatedAt()));
+            }
+        }
+        out.sort(Comparator.comparing(DocumentView::updatedAt).reversed());
+        return out;
     }
 
     /** doc_key 归一：trim + lowercase（null 安全）。删除同步/清理侧共用。 */

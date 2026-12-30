@@ -1,12 +1,16 @@
 package com.kb.pipeline;
 
+import com.kb.repo.DocStatus;
 import com.kb.repo.KbDocVersion;
 import com.kb.repo.KbDocVersionRepository;
+import com.kb.repo.KbDocument;
+import com.kb.repo.KbDocumentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,17 +21,20 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 版本台账推进单测：三态决策（INIT/SKIP/ADVANCE）+ doc_key 归一 + 指纹 null 语义。
+ * 版本台账推进单测：三态决策（INIT/SKIP/ADVANCE）+ doc_key 归一 + 指纹 null 语义
+ * + listDocuments 页面视图（台账当前版 + 遗留终态合并）。
  */
 class DocVersionServiceTest {
 
     private KbDocVersionRepository repo;
+    private KbDocumentRepository docRepo;
     private DocVersionService service;
 
     @BeforeEach
     void setUp() {
         repo = mock(KbDocVersionRepository.class);
-        service = new DocVersionService(repo);
+        docRepo = mock(KbDocumentRepository.class);
+        service = new DocVersionService(repo, docRepo);
     }
 
     private KbDocVersion row(String docKey, int version, String fileId, String sha) {
@@ -99,5 +106,66 @@ class DocVersionServiceTest {
         when(repo.findById("a.docx")).thenReturn(Optional.of(v));
 
         assertThat(service.current(" A.DOCX ")).contains(v);
+    }
+
+    // ---- listDocuments 页面视图 ----
+
+    private static KbDocument doc(String fileId, String filename, DocStatus status, LocalDateTime t) {
+        KbDocument d = new KbDocument();
+        d.setFileId(fileId);
+        d.setFilename(filename);
+        d.setStatus(status);
+        d.setUpdatedAt(t);
+        return d;
+    }
+
+    @Test
+    @DisplayName("listDocuments：台账当前版一行——名称/状态取 kb_document 行，版本取台账")
+    void listDocuments_ledgerCurrent_viewRow() {
+        when(repo.findAll()).thenReturn(List.of(row("版本测试.docx", 2, "f2", "sha2")));
+        when(docRepo.findById("f2")).thenReturn(Optional.of(
+                doc("f2", "版本测试.docx", DocStatus.READY, LocalDateTime.now())));
+
+        var out = service.listDocuments();
+
+        assertThat(out).hasSize(1);
+        assertThat(out.get(0).name()).isEqualTo("版本测试.docx");
+        assertThat(out.get(0).version()).isEqualTo(2);
+        assertThat(out.get(0).status()).isEqualTo("READY");
+        assertThat(out.get(0).fileId()).isEqualTo("f2");
+    }
+
+    @Test
+    @DisplayName("listDocuments：台账为空 → 终态遗留文档（老文档）合并为 v1，doc_key 归一")
+    void listDocuments_legacyTerminalDocs_mergedAsV1() {
+        when(repo.findAll()).thenReturn(List.of());
+        when(docRepo.findByStatusIn(List.of(DocStatus.READY, DocStatus.DEGRADED))).thenReturn(List.of(
+                doc("f1", "Mini_Images.docx", DocStatus.READY, LocalDateTime.now())));
+        // 注：DELETED/SUPERSEDED 行不进视图由 findByStatusIn 的状态参数在 SQL 层保证，
+        // mock 测不到——勿在 mock 里喂越界状态制造假绿。
+
+        var out = service.listDocuments();
+
+        assertThat(out).hasSize(1);
+        assertThat(out.get(0).docKey()).isEqualTo("mini_images.docx");
+        assertThat(out.get(0).version()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("listDocuments：台账与遗留同 key 去重（台账优先）+ 按更新时间倒序")
+    void listDocuments_dedupLedgerFirst_sortedByUpdatedAtDesc() {
+        LocalDateTime older = LocalDateTime.of(2026, 12, 1, 0, 0);
+        LocalDateTime newer = LocalDateTime.of(2026, 12, 29, 0, 0);
+        when(repo.findAll()).thenReturn(List.of(row("a.docx", 1, "fa", "s")));
+        when(docRepo.findById("fa")).thenReturn(Optional.of(doc("fa", "a.docx", DocStatus.READY, older)));
+        when(docRepo.findByStatusIn(List.of(DocStatus.READY, DocStatus.DEGRADED))).thenReturn(List.of(
+                doc("fa", "a.docx", DocStatus.READY, older),        // 同 key 台账已有 → 去重
+                doc("fb", "b.docx", DocStatus.DEGRADED, newer)));   // 遗留 → v1
+
+        var out = service.listDocuments();
+
+        assertThat(out).hasSize(2);
+        assertThat(out.get(0).fileId()).isEqualTo("fb"); // 新的在前
+        assertThat(out.get(1).fileId()).isEqualTo("fa");
     }
 }
