@@ -2,7 +2,7 @@ package com.kb.web.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.ollama.api.OllamaChatOptions;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -70,11 +70,12 @@ public class QueryRewriter {
                          @Value("${kb.search.rewrite.trigger-score:0.15}") double triggerScore) {
         this.enabled = enabled;
         this.triggerScore = triggerScore;
-        // 同 RagService：qwen3.5 属 thinking-capable 模型，不显式关闭则思考吃光 num_predict
+        // 128 token 封顶防跑飞（延迟保险丝：在线端点最坏输出时长有界）。用通用 ChatOptions
+        // 而非厂商实现类型——切厂商/切回本地只动 yml 与 LlmRoutingConfig，此处零改动；
+        // 次级防线是 clean() 的 200 字符硬截断
         this.chatClient = chatClientBuilder
-                .defaultOptions(OllamaChatOptions.builder()
-                        .disableThinking()
-                        .numPredict(128) // 改写输出很短，128 token 封顶防跑飞
+                .defaultOptions(ChatOptions.builder()
+                        .maxTokens(128)
                         .build())
                 .build();
     }

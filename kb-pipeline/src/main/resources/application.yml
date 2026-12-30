@@ -51,19 +51,23 @@ spring:
       max-file-size: 500MB
       max-request-size: 500MB
   ai:
-    ollama:
-      base-url: http://localhost:11434
+    model:                          # 模型路由（2026-12-30 生成在线化，配套 LlmRoutingConfig）：
+      chat: openai                  # 生成/改写走硅基流动在线（本地 qwen3.5:4b 退役——曾 3.7G 显存
+                                    # 常驻，ask 冷加载 5-10s 是体验第一杀手）；chat 选择器切 openai
+                                    # 后 OllamaChatAutoConfiguration 退位，VL 摄取链由
+                                    # LlmRoutingConfig.vlChatModel 手动建本地 bean 专供（qwen2.5vl）
+      embedding: ollama             # 嵌入留本地 bge-m3：同库向量口径约束，3601 块不做全量重嵌
+    openai:
+      base-url: https://api.siliconflow.cn   # 硅基流动 OpenAI 兼容端点（completions-path 默认
+                                             # /v1/chat/completions，与实测 curl 一致）
+      api-key: ${SILICONFLOW_API_KEY}        # 环境变量注入不进 git；缺失启动即炸 = fail-fast
       chat:
         options:
-          model: qwen3.5:4b-q4_K_M   # RAG 生成（RTX4060 8G 实测：4b 3.7GB 全GPU 65t/s 与 bge-m3 共存；
-                                      # 9b-q4 6.7GB 塞不进 8G 卡，84%层落 CPU 掉到 ~5t/s+双模型互挤冷加载）
+          model: THUDM/GLM-4-9B-0414   # 免费档（2026-08 价格页核验快照；免费目录会轮换，
+                                       # 若 429/模型不存在以 siliconflow.cn/pricing 实时为准）
           temperature: 0.1
-          # qwen3.5 实测默认开思考（content 为空、思考吃光 num_predict）——显式窗口防超限。
-          # think 不走 yml：ThinkOption 属性绑定转不动，RagService 构造器 disableThinking() 兜住
-          num-ctx: 16384
-          keep-alive: 10m          # 空闲即卸载（2026-12-15 教训：曾设 24h 常驻，三模型 ~5.8G
-                                   # 显存全天钉死，机器空闲也轰鸣）；10m 窗口内连续问答仍享
-                                   # 热模型，之后空闲自动卸载，下次 ask 付 4b 约 5-10s 冷加载
+    ollama:
+      base-url: http://localhost:11434
       embedding:
         options:
           model: bge-m3

@@ -270,6 +270,26 @@ class RagServiceTest {
         verify(cache, never()).put(any());
     }
 
+    @Test
+    @DisplayName("生成失败兜底（在线端点网络面）：异常 → 固定话术 + 不写缓存（故障不固化 24h）")
+    void ask_generationFails_serviceMessageNotCached() {
+        when(retriever.recall(anyString(), anyInt())).thenReturn(List.of());
+        when(ranker.rerankScored(anyString(), any(), anyInt())).thenReturn(
+                new HybridRanker.Ranked(List.of(SearchHit.of("c1", "f", "s", "强块", 0.5)),
+                        java.util.Optional.of(0.90)));
+        when(assembler.assemble(any())).thenReturn(
+                new ContextAssembler.Assembled("[来源1] 强块", List.of(), 0));
+        when(chatClient.prompt().system(anyString()).user(anyString()).call().content())
+                .thenThrow(new RuntimeException("connect timeout"));
+
+        RagService.Answer ans = service.ask("q", null);
+
+        assertThat(ans.answer()).contains("暂时不可用");
+        assertThat(ans.refused()).isFalse();   // 不是"知识库没有"，是服务故障
+        assertThat(ans.sources()).isEmpty();
+        verify(cache, never()).put(any());     // 故障态不缓存
+    }
+
     // ==================== 两阶段检索（查询改写，2026-12-30） ====================
 
     @Test

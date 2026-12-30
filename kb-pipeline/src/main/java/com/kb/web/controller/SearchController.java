@@ -15,7 +15,7 @@ import java.util.*;
  * 知识库检索/问答 API（下游"查"域）。
  *
  * GET /api/search?q=&topK=  纯检索（不调 LLM）：向量召回+RRF 混合重排的 topK 命中
- * GET /api/ask?q=&topK=     RAG 问答：检索 → context 组装 → qwen2.5 生成 + sources 溯源
+ * GET /api/ask?q=&topK=     RAG 问答：检索 → context 组装 → LLM 生成（在线 GLM，见 LlmRoutingConfig）+ sources 溯源
  *
  * topK 缺省走 kb.search.top-k，超上限被 clamp（防大值拖爆 Milvus 与 LLM 窗口）。
  * 练手扩展点：多轮对话（指代改写）、SSE 流式、按 file_id 过滤、评估脚本。

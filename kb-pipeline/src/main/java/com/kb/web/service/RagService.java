@@ -2,7 +2,6 @@ package com.kb.web.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -24,8 +23,9 @@ import java.util.Map;
  * 进候选；库外题付一次改写后仍拒（门语义不变，误报率不涨）。search/ask 共用——
  * 评估口径即产品口径。
  *
- * 生成模型走 spring.ai.ollama.chat（qwen3.5:4b，16k 窗口，thinking 显式关闭）；
- * context 保险丝同入库侧 embed-hard-limit 思路：物理上限防炸，不做窗口适配。
+ * 生成模型走 spring.ai.openai（硅基流动 GLM-4-9B 在线免费档，2026-12-30 起；改写同源，
+ * 见 LlmRoutingConfig）；context 保险丝同入库侧 embed-hard-limit 思路：物理上限防炸，
+ * 不做窗口适配。在线端点引入网络故障面：生成失败给固定话术且不缓存（故障不固化 24h）。
  */
 @Slf4j
 @Service
@@ -37,6 +37,9 @@ public class RagService {
 
     /** 拒答固定话术（rr 主判门命中）：不喂 LLM，直接返回（省冷启动+生成，话术与 system 指令同词汇）。 */
     private static final String REFUSAL_ANSWER = "知识库中没有与该问题相关的内容。";
+
+    /** 生成失败固定话术（在线端点网络故障）：不缓存——故障态固化 24h 比短暂不可用更伤。 */
+    private static final String GENERATION_ERROR_ANSWER = "回答生成服务暂时不可用，请稍后重试。";
 
     private final VectorRetriever retriever;
     private final HybridRanker ranker;
@@ -61,11 +64,8 @@ public class RagService {
         this.refusalGate = refusalGate;
         this.cache = cache;
         this.rewriter = rewriter;
-        // qwen3.5 属 thinking-capable 模型：ollama 侧不设 think 即默认开思考（实测 content 为空、
-        // 思考吃光 num_predict），此处显式关闭；model/num_ctx 走 yml 全局配置，此处只叠 think。
-        this.chatClient = chatClientBuilder
-                .defaultOptions(OllamaChatOptions.builder().disableThinking().build())
-                .build();
+        // 在线 GLM-4-9B（OpenAI 兼容端点）非 thinking 模型，无需关闭思考；温度/模型名走 yml。
+        this.chatClient = chatClientBuilder.build();
         this.defaultTopK = defaultTopK;
         this.maxTopK = maxTopK;
         this.rewriteRecallTopK = rewriteRecallTopK;
@@ -151,11 +151,17 @@ public class RagService {
         String userPrompt = assembled.promptContext().isEmpty()
                 ? "参考资料：（知识库中没有检索到任何相关内容）\n\n问题：" + question
                 : "参考资料：\n" + assembled.promptContext() + "\n问题：" + question;
-        String answer = chatClient.prompt()
-                .system(SYSTEM_PROMPT)
-                .user(userPrompt)
-                .call()
-                .content();
+        String answer;
+        try {
+            answer = chatClient.prompt()
+                    .system(SYSTEM_PROMPT)
+                    .user(userPrompt)
+                    .call()
+                    .content();
+        } catch (Exception e) { // 在线端点网络面：给话术不缓存（拒答可缓存，故障不可）
+            log.error("RAG 生成失败（在线端点）: q={}", question, e);
+            return new Answer(question, GENERATION_ERROR_ANSWER, List.of(), false);
+        }
         log.info("RAG 完成: q={} 进prompt块={} 丢弃块={}", question,
                 assembled.used().size(), assembled.dropped());
         Answer result = new Answer(question, answer, assembled.used(), false);

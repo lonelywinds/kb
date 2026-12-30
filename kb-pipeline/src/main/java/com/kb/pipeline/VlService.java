@@ -7,6 +7,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Service;
@@ -34,7 +35,7 @@ public class VlService {
     private final ChatModel chatModel;
     private final String model;
 
-    public VlService(ChatModel chatModel,
+    public VlService(@Qualifier("vlChatModel") ChatModel chatModel,
                      @Value("${kb.pipeline.image-describe.model:qwen2.5vl:7b}") String model) {
         this.chatModel = chatModel;
         this.model = model;
