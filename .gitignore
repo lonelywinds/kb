@@ -32,3 +32,7 @@ tmp_cp.txt
 .playwright-mcp/
 .mcp.json.tmp
 __pycache__/
+
+# 密钥（永不入库）
+secrets/
+*.secret

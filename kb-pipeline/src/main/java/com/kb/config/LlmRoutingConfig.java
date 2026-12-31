@@ -4,6 +4,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.ollama.OllamaChatModel;
 import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -31,11 +32,16 @@ public class LlmRoutingConfig {
         return ChatClient.builder(openAiChatModel);
     }
 
-    /** VL 专用本地 chat model（VlService 每次 call 自带 model/options，无需默认值）。 */
+    /**
+     * VL 专用本地 chat model（VlService 每次 call 自带 model/options，无需默认值）。
+     * OllamaApi 自建（2026-12-31 embedding 也切 openai 后，ollama 的 chat+embedding 自动配置
+     * 全部退位，容器里不再有自动装配的 OllamaApi bean——注入会 NoSuchBeanDefinition）。
+     */
     @Bean
-    public OllamaChatModel vlChatModel(OllamaApi ollamaApi) {
+    public OllamaChatModel vlChatModel(
+            @Value("${spring.ai.ollama.base-url:http://localhost:11434}") String baseUrl) {
         return OllamaChatModel.builder()
-                .ollamaApi(ollamaApi)
+                .ollamaApi(OllamaApi.builder().baseUrl(baseUrl).build())
                 .build();
     }
 }

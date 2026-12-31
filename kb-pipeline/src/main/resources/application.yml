@@ -56,7 +56,9 @@ spring:
                                     # 常驻，ask 冷加载 5-10s 是体验第一杀手）；chat 选择器切 openai
                                     # 后 OllamaChatAutoConfiguration 退位，VL 摄取链由
                                     # LlmRoutingConfig.vlChatModel 手动建本地 bean 专供（qwen2.5vl）
-      embedding: ollama             # 嵌入留本地 bge-m3：同库向量口径约束，3601 块不做全量重嵌
+      embedding: openai             # 嵌入也走硅基流动（2026-12-31，一致性实测余弦 0.9999 达标）：
+                                    # GPU 常驻清零，查询嵌入 +200~500ms 网络往返。换嵌入模型/栈
+                                    # =向量口径变更，必须建新 collection（见 EmbeddingSchemaGuard）
     openai:
       base-url: https://api.siliconflow.cn   # 硅基流动 OpenAI 兼容端点（completions-path 默认
                                              # /v1/chat/completions，与实测 curl 一致）
@@ -66,6 +68,9 @@ spring:
           model: THUDM/GLM-4-9B-0414   # 免费档（2026-08 价格页核验快照；免费目录会轮换，
                                        # 若 429/模型不存在以 siliconflow.cn/pricing 实时为准）
           temperature: 0.1
+      embedding:
+        options:
+          model: BAAI/bge-m3          # 与本地同款（1024 维已归一化，实测两路口径余弦 0.9999）
     ollama:
       base-url: http://localhost:11434
       embedding:
@@ -80,11 +85,16 @@ spring:
           keep-alive: 10m          # 与 chat 同理空闲卸载；bge-m3 仅 1.2G，冷加载 1-3s 可忽略
     vectorstore:
       milvus:
-        collection-name: kb_chunks_springai   # 与 LangChain4j 的 kb_chunks 并存，对比用
+        collection-name: kb_chunks_bgem3_sf_v1  # 命名规范 kb_chunks_{模型}_{栈}_{版本}：换嵌入模型/
+                                                # 供应商必须建新 collection（同库混嵌=跨口径检索
+                                                # 静默劣化），启动时由 EmbeddingSchemaGuard 校验
         embedding-dimension: 1024             # bge-m3
         initialize-schema: true
 
 kb:
+  embedding-tag: bgem3_sf          # 当前向量口径标识：bge-m3 @ 硅基流动。EmbeddingSchemaGuard
+                                   # 用它校验 collection-name（含此 tag 才许启动）——换模型/栈
+                                   # 时同步改 tag + 建新 collection，防配置漂移导致混嵌
   minio:
     # 独立 kb-minio 容器（minio/docker-compose.yml）：文件存储与 Milvus 内部对象存储分离
     endpoint: http://127.0.0.1:9002
