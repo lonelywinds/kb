@@ -26,10 +26,10 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class LlmRoutingConfig {
 
-    /** 通用 ChatClient（生成/改写）：绑在线 OpenAI 兼容端点。 */
+    /** 通用 ChatClient（生成/改写）：绑免费池（主=硅基流动 GLM-4-9B，备胎见 kb.llm-pool）。 */
     @Bean
-    public ChatClient.Builder chatClientBuilder(OpenAiChatModel openAiChatModel) {
-        return ChatClient.builder(openAiChatModel);
+    public ChatClient.Builder chatClientBuilder(com.kb.web.service.PooledChatModel pooledChatModel) {
+        return ChatClient.builder(pooledChatModel);
     }
 
     /**

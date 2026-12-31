@@ -103,6 +103,26 @@ kb:
   embedding-tag: bgem3_sf          # 当前向量口径标识：bge-m3 @ 硅基流动。EmbeddingSchemaGuard
                                    # 用它校验 collection-name（含此 tag 才许启动）——换模型/栈
                                    # 时同步改 tag + 建新 collection，防配置漂移导致混嵌
+  llm-pool:                       # 生成位免费池·L0 故障切换（2026-12-31，用户裁定：优先免费——
+                                  # 只入免费模型，赠送额度垫付的收费模型不入池）。第 0 位恒为
+                                  # spring.ai.openai 主模型（硅基流动 GLM-4-9B 免费档，fail-fast），
+                                  # 此处按序登记免费备胎：先同供应商换模型（修模型级故障），
+                                  # 再跨供应商（修供应商级故障），依次 failover（PooledChatModel）。
+                                  # 备胎 key 走 env 注入（缺失=跳过该备胎并 WARN，不阻断启动）：
+                                  #   ZHIPU_API_KEY=$(cat secrets/glm-token.txt)
+    generation-fallbacks:
+      - alias: sf-glm-z1-9b        # 第一备胎：硅基流动 GLM-Z1-9B-0414（价目页实证 输入/输出全免费，
+        base-url: https://api.siliconflow.cn   # 2026-12-31 实测 3.3s，思考 164 tok 另计正文正常）。
+        api-key-env: SILICONFLOW_API_KEY   # 与主模型同 key 同供应商：专修"模型级"故障（主模型
+        model: THUDM/GLM-Z1-9B-0414  # 429/被免费目录除名——GLM-4-9B 已从价目页消失，动靶坐实）；
+        max-tokens: 3000           # 供应商整体挂时它也挂，故还有第二备胎。推理模型，预算给足
+      - alias: zhipu-glm4-7-flash   # 末位备胎：智谱免费档仅 4.7-flash（文本）/4.6v-flash（视觉）。
+        base-url: https://open.bigmodel.cn/api/paas/v4   # OpenAI 兼容，但 baseUrl 已带版本段——
+        completions-path: /chat/completions   # Spring AI 默认拼 /v1/chat/completions 会 404，必须显式给
+        api-key-env: ZHIPU_API_KEY
+        model: glm-4.7-flash
+        max-tokens: 1500           # 常开思考不可关（报错 1210），预算不足正文被思考吃空
+                                   # （实测一句问答 ~950 tok）；白天 429 频发，只配当免费兜底
   milvus:
     # 连接走 MilvusConnectionConfig 手建 bean——Spring AI 1.1.8 autoconfigure 不读 uri/token
     # （只接 host/port/username/password），配 client.uri/token 会静默回落 localhost。

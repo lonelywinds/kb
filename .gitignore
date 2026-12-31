@@ -36,3 +36,4 @@ __pycache__/
 # 密钥（永不入库）
 secrets/
 *.secret
+tools/free_pool_status.json
