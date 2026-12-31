@@ -163,4 +163,53 @@ class RerankClientTest {
         assertThat(client.score("q", List.of())).isEmpty();
         assertThat(hits.get()).isZero();
     }
+
+    // ---- Cohere 协议（硅基流动在线精排，2026-12-31 在线化适配） ----
+
+    @Test
+    @DisplayName("cohere 正常：results 降序还原为输入顺序")
+    void score_cohere_ok_restoresInputOrder() throws IOException {
+        String base = startStub(ex -> json(ex, 200,
+                "{\"results\":[{\"index\":2,\"relevance_score\":0.95},"
+                        + "{\"index\":0,\"relevance_score\":0.60},"
+                        + "{\"index\":1,\"relevance_score\":0.10}]}"));
+        RerankClient client = new RerankClient(true, base, Duration.ofSeconds(2),
+                "cohere", "BAAI/bge-reranker-v2-m3", "sk-test");
+
+        Optional<List<Double>> out = client.score("q", List.of("甲", "乙", "丙"));
+
+        assertThat(out).isPresent();
+        assertThat(out.get()).containsExactly(0.60, 0.10, 0.95);
+    }
+
+    @Test
+    @DisplayName("cohere 请求体：model/documents/top_n 蛇形字段 + Bearer 鉴权头上送")
+    void request_cohere_serializesFieldsAndAuth() throws IOException {
+        StringBuilder body = new StringBuilder();
+        StringBuilder auth = new StringBuilder();
+        String base = startStub(ex -> {
+            body.append(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            auth.append(ex.getRequestHeaders().getFirst("Authorization"));
+            json(ex, 200, "{\"results\":[{\"index\":0,\"relevance_score\":0.9}]}");
+        });
+        RerankClient client = new RerankClient(true, base, Duration.ofSeconds(2),
+                "cohere", "BAAI/bge-reranker-v2-m3", "sk-test");
+
+        client.score("q", List.of("a"));
+
+        assertThat(body.toString()).contains("\"documents\":[\"a\"]").contains("\"top_n\":1");
+        assertThat(body.toString()).contains("\"model\":\"BAAI/bge-reranker-v2-m3\"");
+        assertThat(auth.toString()).isEqualTo("Bearer sk-test");
+    }
+
+    @Test
+    @DisplayName("cohere 畸形响应（条目数不符）：降级空")
+    void score_cohere_malformedLength_empty() throws IOException {
+        String base = startStub(ex -> json(ex, 200,
+                "{\"results\":[{\"index\":0,\"relevance_score\":0.9}]}")); // 2 条文本只回 1 条
+        RerankClient client = new RerankClient(true, base, Duration.ofSeconds(2),
+                "cohere", "m", "k");
+
+        assertThat(client.score("q", List.of("a", "b"))).isEmpty();
+    }
 }

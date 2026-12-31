@@ -193,7 +193,15 @@ kb:
                                # 任一故障（超时/5xx/畸形响应）自动降级保留 RRF 序，检索不阻断。
                                # 只排序不过滤：库内命中分 0.038 与库外 0.139 重叠，无干净分界
       enabled: true
-      base-url: http://localhost:8081
+      base-url: http://localhost:8081   # tei 协议=本地 sidecar；cohere 协议=硅基流动在线
+                                        # （https://api.siliconflow.cn/v1，bge-reranker-v2-m3 免费档）
+      protocol: tei           # tei=sidecar（texts/score）；cohere=硅基流动（documents/
+                               # relevance_score+Bearer）。2026-12-31 对拍实证同模型异栈
+                               # 分数漂移 mean|Δ|=0.0076、0.15 拒答门峡谷完整（absent 0.1362
+                               # vs direct 0.9565）、延迟 304ms vs 本地 2377ms——ECS 无 GPU
+                               # 迁移时切 cohere（tools/rerank_online_probe.py 可复跑对拍）
+      model: ""               # cohere 协议必填：如 BAAI/bge-reranker-v2-m3
+      api-key: ${SILICONFLOW_RERANK_KEY:}   # cohere 协议 Bearer；空=匿名（tei 不用）
       timeout: PT4S            # 检索链路同步调用：超时即降级，不许拖死 ask。
                                # 实测（2026-12-14）：sidecar GPU fp16 20 块×472 字=3.0s 稳态，
                                # 4s 封顶留裕量；曾试 PT2S 会把正常调用打到降级
