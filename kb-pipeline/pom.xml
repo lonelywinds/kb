@@ -109,12 +109,6 @@
             <artifactId>spring-ai-starter-vector-store-milvus</artifactId>
         </dependency>
 
-        <!-- Kafka 消息（版本交给 Boot BOM 配对，勿 pin）；broker = apache/kafka 4.0.0 容器，见 kafka/docker-compose.yml -->
-        <dependency>
-            <groupId>org.springframework.kafka</groupId>
-            <artifactId>spring-kafka</artifactId>
-        </dependency>
-
         <!-- MySQL + JPA：图级摄取管道状态机（kb_image/kb_document 两表 = "DB as queue" 真相源），
              设计见 docs/图级摄取管道设计.md；表结构由 schema.sql 全权管理（ddl-auto=none） -->
         <dependency>
@@ -126,13 +120,6 @@
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
         </dependency>
-        <!-- 内嵌 broker 测试用（@EmbeddedKafka），仅测试期进 classpath -->
-        <dependency>
-            <groupId>org.springframework.kafka</groupId>
-            <artifactId>spring-kafka-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-
         <!-- Web 上传服务（kb web 子命令）：MVC + minio SDK（对象存储） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

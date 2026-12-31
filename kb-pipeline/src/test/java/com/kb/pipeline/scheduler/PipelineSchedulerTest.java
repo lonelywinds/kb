@@ -1,7 +1,5 @@
 package com.kb.pipeline.scheduler;
 
-import com.kb.config.kafka.DocIngestTask;
-import com.kb.config.kafka.KbKafkaProducer;
 import com.kb.pipeline.VlService;
 import com.kb.repo.DocStatus;
 import com.kb.repo.ImageStatus;
@@ -13,7 +11,6 @@ import com.kb.storage.MinioStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
@@ -37,9 +34,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * PipelineScheduler 单测：repo/storage/VL/producer 全 mock。
+ * PipelineScheduler 单测：repo/storage/VL 全 mock。
  * 钉行为：认领后逐张处理的成功/失败分类（A 重派/B 终态/空响应终态）/毒丸 fail_count 递增/
- * 完成判定三叉（未全终态只刷计数/ratio 超标不入库/正常转 chunking）/pending 停滞重发。
+ * 完成判定三叉（未全终态只刷计数/ratio 超标不入库/正常转 chunking——chunking 行由
+ * IngestCoordinator 认领，无事件面）。
  */
 class PipelineSchedulerTest {
 
@@ -51,7 +49,6 @@ class PipelineSchedulerTest {
     private KbImageRepository imageRepo;
     private MinioStorageService storage;
     private VlService vlService;
-    private KbKafkaProducer producer;
     private PipelineScheduler sched;
 
     @BeforeEach
@@ -60,9 +57,8 @@ class PipelineSchedulerTest {
         imageRepo = mock(KbImageRepository.class);
         storage = mock(MinioStorageService.class);
         vlService = mock(VlService.class);
-        producer = mock(KbKafkaProducer.class);
-        sched = new PipelineScheduler(docRepo, imageRepo, storage, vlService, producer,
-                200, Duration.ofMinutes(5), Duration.ofMinutes(10), Duration.ofMinutes(30), 0.3, 3);
+        sched = new PipelineScheduler(docRepo, imageRepo, storage, vlService,
+                200, Duration.ofMinutes(5), 0.3, 3);
         // Mockito 默认 getOptional 返回 empty（NoSuchKey 语义）——用图的用例里显式 stub
     }
 
@@ -258,7 +254,7 @@ class PipelineSchedulerTest {
     }
 
     @Test
-    @DisplayName("未全终态：只刷新计数，不发 chunk 事件、状态不变")
+    @DisplayName("未全终态：只刷新计数，状态不变")
     void finalize_unsettled_onlyRefreshesCounters() {
         KbDocument doc = ingestingDoc(4);
         ingestingDocs = List.of(doc);
@@ -269,11 +265,10 @@ class PipelineSchedulerTest {
         verify(docRepo).save(doc);
         assertThat(doc.getDoneImages()).isZero();
         assertThat(doc.getStatus()).isEqualTo(DocStatus.INGESTING);
-        verify(producer, never()).sendDocChunk(any());
     }
 
     @Test
-    @DisplayName("全终态但 failed_final 超 30% → 文档 failed 不入库，不发 chunk 事件")
+    @DisplayName("全终态但 failed_final 超 30% → 文档 failed 不入库")
     void finalize_ratioExceeded_docFailed() {
         KbDocument doc = ingestingDoc(3);
         ingestingDocs = List.of(doc);
@@ -282,11 +277,10 @@ class PipelineSchedulerTest {
         sched.finalizeDocuments();
 
         assertThat(doc.getStatus()).isEqualTo(DocStatus.FAILED);
-        verify(producer, never()).sendDocChunk(any());
     }
 
     @Test
-    @DisplayName("全终态有少量 failed_final（≤30%）→ chunking + 发 chunk 事件（阶段B后降级）")
+    @DisplayName("全终态有少量 failed_final（≤30%）→ chunking（IngestCoordinator 接手，切块后降级）")
     void finalize_allDone_lowRatio_chunkingAndForward() {
         KbDocument doc = ingestingDoc(10);
         ingestingDocs = List.of(doc);
@@ -295,16 +289,12 @@ class PipelineSchedulerTest {
         sched.finalizeDocuments();
 
         assertThat(doc.getStatus()).isEqualTo(DocStatus.CHUNKING);
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<DocIngestTask> captor = ArgumentCaptor.forClass(DocIngestTask.class);
-        verify(producer).sendDocChunk(captor.capture());
-        assertThat(captor.getValue().object()).isEqualTo(FILE_ID);
         assertThat(doc.getDoneImages()).isEqualTo(9);
         assertThat(doc.getFailedImages()).isEqualTo(1);
     }
 
     @Test
-    @DisplayName("纯文本文档（total=0，无图行）→ chunking 直通发事件")
+    @DisplayName("纯文本文档（total=0，无图行）→ chunking 直通")
     void finalize_textOnly_chunkingDirect() {
         KbDocument doc = ingestingDoc(0);
         ingestingDocs = List.of(doc);
@@ -313,7 +303,6 @@ class PipelineSchedulerTest {
         sched.finalizeDocuments();
 
         assertThat(doc.getStatus()).isEqualTo(DocStatus.CHUNKING);
-        verify(producer).sendDocChunk(any(DocIngestTask.class));
     }
 
     @Test
@@ -335,50 +324,6 @@ class PipelineSchedulerTest {
         assertThat(done.getStatus()).isEqualTo(DocStatus.CHUNKING);
         verify(imageRepo, org.mockito.Mockito.times(1))
                 .countAllGroupedByDocAndStatus(); // 查询次数与文档数无关
-        verify(producer).sendDocChunk(any(DocIngestTask.class));
-    }
-
-    @Test
-    @DisplayName("pending 停滞超 10min：重发拆分事件 + updated_at 刷新（防下轮立刻再发）")
-    void redispatch_stalePending_resendsAndTouches() {
-        KbDocument doc = KbDocument.pending(FILE_ID, "x.docx",
-                LocalDateTime.now().minusMinutes(11));
-        when(docRepo.findByStatusAndUpdatedAtBefore(eq(DocStatus.PENDING), any()))
-                .thenReturn(List.of(doc));
-
-        sched.redispatchStale();
-
-        verify(producer).sendDocImage(any(DocIngestTask.class));
-        assertThat(doc.getUpdatedAt()).isAfter(LocalDateTime.now().minusMinutes(1));
-        verify(docRepo).save(doc);
-    }
-
-    @Test
-    @DisplayName("chunking 停滞超 30min：重发 chunk 事件（发送丢失/阶段B dlt 的自愈兜底）")
-    void redispatch_staleChunking_resendsChunkEvent() {
-        KbDocument doc = KbDocument.pending(FILE_ID, "x.docx",
-                LocalDateTime.now().minusMinutes(31));
-        doc.setStatus(DocStatus.CHUNKING);
-        when(docRepo.findByStatusAndUpdatedAtBefore(eq(DocStatus.CHUNKING), any()))
-                .thenReturn(List.of(doc));
-
-        sched.redispatchStale();
-
-        verify(producer).sendDocChunk(any(DocIngestTask.class));
-        verify(producer, never()).sendDocImage(any(DocIngestTask.class));
-        assertThat(doc.getUpdatedAt()).isAfter(LocalDateTime.now().minusMinutes(1));
-        verify(docRepo).save(doc);
-    }
-
-    @Test
-    @DisplayName("chunking 未停滞（大文档入库中）：不重发，不误触发")
-    void redispatch_freshChunking_notResent() {
-        when(docRepo.findByStatusAndUpdatedAtBefore(eq(DocStatus.CHUNKING), any()))
-                .thenReturn(List.of());
-
-        sched.redispatchStale();
-
-        verify(producer, never()).sendDocChunk(any(DocIngestTask.class));
     }
 
     // ---- 边界补测：重试短路 / ratio 等值点 / truncate / 裸 fileId / IO 中断 / tick 隔离 / mime 矩阵 ----
@@ -426,7 +371,6 @@ class PipelineSchedulerTest {
         sched.finalizeDocuments();
 
         assertThat(doc.getStatus()).isEqualTo(DocStatus.CHUNKING);
-        verify(producer).sendDocChunk(any(DocIngestTask.class));
         assertThat(doc.getFailedImages()).isEqualTo(3);
     }
 
@@ -482,28 +426,26 @@ class PipelineSchedulerTest {
     }
 
     @Test
-    @DisplayName("tick 单步炸不拖垮同轮：回炉抛异常后拉取/判定/重发三步照常执行")
+    @DisplayName("tick 单步炸不拖垮同轮：回炉抛异常后拉取/判定两步照常执行")
     void tick_stepThrows_othersStillRun() {
         when(imageRepo.reviveStaleRunning(any())).thenThrow(new RuntimeException("db down"));
         when(imageRepo.claimBatch(anyString(), anyInt(), anyInt())).thenReturn(0);
 
         sched.tick(); // 不外抛
 
-        verify(imageRepo).claimBatch(anyString(), anyInt(), anyInt());            // 拉取照常
-        verify(docRepo).findByStatus(DocStatus.INGESTING);                        // 判定照常
-        verify(docRepo).findByStatusAndUpdatedAtBefore(eq(DocStatus.PENDING), any()); // 重发照常
+        verify(imageRepo).claimBatch(anyString(), anyInt(), anyInt());  // 拉取照常
+        verify(docRepo).findByStatus(DocStatus.INGESTING);              // 判定照常
     }
 
     @Test
-    @DisplayName("tick 拉取步骤炸：判定与重发仍执行（步骤间互不拖累）")
-    void tick_pullThrows_finalizeAndRedispatchStillRun() {
+    @DisplayName("tick 拉取步骤炸：判定仍执行（步骤间互不拖累）")
+    void tick_pullThrows_finalizeStillRuns() {
         when(imageRepo.claimBatch(anyString(), anyInt(), anyInt()))
                 .thenThrow(new RuntimeException("claim db down"));
 
         sched.tick();
 
         verify(docRepo).findByStatus(DocStatus.INGESTING);
-        verify(docRepo).findByStatusAndUpdatedAtBefore(eq(DocStatus.CHUNKING), any());
     }
 
     @org.junit.jupiter.params.ParameterizedTest

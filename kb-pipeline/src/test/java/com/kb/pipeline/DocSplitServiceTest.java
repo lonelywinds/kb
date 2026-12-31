@@ -1,8 +1,5 @@
-package com.kb.pipeline.consumer;
+package com.kb.pipeline;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.kb.pipeline.DocNode;
-import com.kb.pipeline.ParseService;
 import com.kb.repo.DocStatus;
 import com.kb.repo.ImageStatus;
 import com.kb.repo.KbDocument;
@@ -34,14 +31,16 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * DocSplitConsumer 单测：parse/storage/两个 repo 全 mock，事务模板跑真实 callback（repo 断言生效）。
+ * DocSplitService 单测（自 DocSplitConsumer 平移，Kafka 退役）：parse/storage/两个 repo
+ * 全 mock，事务模板跑真实 callback（repo 断言生效）。
  * 钉行为：正常拆分落表 / 坏图 B 类即刻终态 / 幂等重拆先删 / vl disabled 直通 / 文档缺行 fail-fast。
  */
-class DocSplitConsumerTest {
+class DocSplitServiceTest {
 
     private static final String FILE_ID = "2026-11-25/ab12cd34/x.docx";
     private static final String DIR = "2026-11-25/ab12cd34/";
@@ -54,7 +53,7 @@ class DocSplitConsumerTest {
     private MinioStorageService storage;
     private KbDocumentRepository docRepo;
     private KbImageRepository imageRepo;
-    private DocSplitConsumer consumer;
+    private DocSplitService service;
     private KbDocument doc;
 
     @BeforeEach
@@ -66,11 +65,8 @@ class DocSplitConsumerTest {
 
         PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
         when(tm.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        TransactionTemplate txTemplate = new TransactionTemplate(tm);
 
-        consumer = new DocSplitConsumer(new ObjectMapper(), parseService, storage,
-                docRepo, imageRepo, tm);
-        // 用真实 TransactionTemplate 的语义跑 callback——直接复用同一 tm，保证行为一致
+        service = new DocSplitService(parseService, storage, docRepo, imageRepo, tm);
         doc = KbDocument.pending(FILE_ID, "x.docx", LocalDateTime.now());
         when(docRepo.findById(FILE_ID)).thenReturn(Optional.of(doc));
         when(storage.get(FILE_ID)).thenReturn(new MinioStorageService.DownloadedFile(
@@ -78,9 +74,8 @@ class DocSplitConsumerTest {
                 new ByteArrayInputStream(new byte[0])));
     }
 
-    private void onMessage() {
-        String msg = "{\"object\":\"" + FILE_ID + "\",\"filename\":\"x.docx\"}";
-        consumer.onDocImage(msg);
+    private void split() {
+        service.split(FILE_ID, "x.docx");
     }
 
     @Test
@@ -91,7 +86,7 @@ class DocSplitConsumerTest {
                         new DocNode(1, "image", null, "", "images/img_00001_b.png")),
                 Map.of("images/img_00000_a.png", PNG, "images/img_00001_b.png", PNG)));
 
-        onMessage();
+        split();
 
         // 转存 MinIO：{目录} + image_key（uploadAs 第二参是 long，matcher 用 anyLong 防 Integer/Long 不匹配）
         verify(storage).uploadAs(eq(DIR + "images/img_00000_a.png"), anyLong(), any());
@@ -118,7 +113,7 @@ class DocSplitConsumerTest {
                         new DocNode(1, "image", null, "", "images/img_00001_bad.png")),
                 Map.of("images/img_00000_ok.png", PNG, "images/img_00001_bad.png", GARBAGE)));
 
-        onMessage();
+        split();
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<KbImage>> captor = ArgumentCaptor.forClass(List.class);
@@ -131,17 +126,17 @@ class DocSplitConsumerTest {
     }
 
     @Test
-    @DisplayName("幂等重拆：Kafka 重投先 DELETE 旧图行，再全量重插，无重复残留")
+    @DisplayName("幂等重拆：协调器重派先 DELETE 旧图行，再全量重插，无重复残留")
     void split_redelivery_deletesOldRowsFirst() throws Exception {
         when(parseService.parse(any(), any())).thenReturn(new ParseService.ParseResult(
                 List.of(new DocNode(0, "image", null, "", "images/img_00000_a.png")),
                 Map.of("images/img_00000_a.png", PNG)));
 
-        onMessage();
-        onMessage(); // 重投
+        split();
+        split(); // 重派
 
-        verify(imageRepo, org.mockito.Mockito.times(2)).deleteByFileId(FILE_ID);
-        verify(imageRepo, org.mockito.Mockito.times(2)).saveAll(anyList());
+        verify(imageRepo, times(2)).deleteByFileId(FILE_ID);
+        verify(imageRepo, times(2)).saveAll(anyList());
     }
 
     @Test
@@ -150,10 +145,10 @@ class DocSplitConsumerTest {
         when(parseService.parse(any(), any())).thenReturn(new ParseService.ParseResult(
                 List.of(new DocNode(0, "text", null, "纯文本", null)), Map.of()));
 
-        onMessage();
+        split();
 
         verify(imageRepo, never()).saveAll(argThat(l -> l != null && l.iterator().hasNext()));
-        verify(storage, never()).uploadAs(anyString(), org.mockito.ArgumentMatchers.anyLong(), any());
+        verify(storage, never()).uploadAs(anyString(), anyLong(), any());
         assertThat(doc.getStatus()).isEqualTo(DocStatus.INGESTING);
         assertThat(doc.getTotalImages()).isZero();
     }
@@ -161,33 +156,33 @@ class DocSplitConsumerTest {
     @Test
     @DisplayName("vl disabled：不插图行不转存（直通语义），文档 ingesting 由判定推进")
     void split_vlDisabled_directPass() throws Exception {
-        consumer.vlEnabled = false;
+        service.vlEnabled = false;
         when(parseService.parse(any(), any())).thenReturn(new ParseService.ParseResult(
                 List.of(new DocNode(0, "image", null, "", "images/img_00000_a.png")),
                 Map.of("images/img_00000_a.png", PNG)));
 
-        onMessage();
+        split();
 
         verify(imageRepo, never()).saveAll(argThat(l -> l != null && l.iterator().hasNext()));
-        verify(storage, never()).uploadAs(anyString(), org.mockito.ArgumentMatchers.anyLong(), any());
+        verify(storage, never()).uploadAs(anyString(), anyLong(), any());
         assertThat(doc.getStatus()).isEqualTo(DocStatus.INGESTING);
         assertThat(doc.getTotalImages()).isZero();
     }
 
     @Test
-    @DisplayName("kb_document 缺行（消息先于登记）→ 抛出走重试链，不静默吞")
+    @DisplayName("kb_document 缺行（理论窄窗）→ 抛出交协调器记次，不静默吞")
     void split_missingDocRow_throwsForRetry() throws Exception {
         when(docRepo.findById(FILE_ID)).thenReturn(Optional.empty());
         when(parseService.parse(any(), any())).thenReturn(new ParseService.ParseResult(
                 List.of(), Map.of()));
 
-        assertThatThrownBy(this::onMessage)
+        assertThatThrownBy(this::split)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("kb_document 缺行");
     }
 
     @Test
-    @DisplayName("文档流 close 失败（IOException）→ 转 IllegalStateException 走重试链，不静默吞")
+    @DisplayName("文档流 close 失败（IOException）→ 转 IllegalStateException 交协调器记次，不静默吞")
     void split_streamCloseFails_throwsForRetry() throws Exception {
         when(storage.get(FILE_ID)).thenReturn(new MinioStorageService.DownloadedFile(
                 FILE_ID, "x.docx", 1L, "application/octet-stream",
@@ -202,18 +197,9 @@ class DocSplitConsumerTest {
         when(parseService.parse(any(), any())).thenReturn(new ParseService.ParseResult(
                 List.of(), Map.of()));
 
-        assertThatThrownBy(this::onMessage)
+        assertThatThrownBy(this::split)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("文档流关闭失败");
-    }
-
-    @Test
-    @DisplayName("坏消息（非 JSON）：解析失败记日志跳过，不触碰 storage/repo，不抛")
-    void onDocImage_badMessage_skipped() {
-        consumer.onDocImage("{not valid json"); // 不抛即过（跳过语义）
-
-        verify(storage, never()).get(any());
-        verify(imageRepo, never()).saveAll(anyList());
     }
 
     @Test
@@ -229,7 +215,7 @@ class DocSplitConsumerTest {
                 List.of(new DocNode(0, "image", null, "", "images/img_00000_a.png")),
                 Map.of("images/img_00000_a.png", PNG)));
 
-        consumer.onDocImage("{\"object\":\"" + bare + "\",\"filename\":\"x.docx\"}");
+        service.split(bare, "x.docx");
 
         // key = "" + image_key，无目录段
         verify(storage).uploadAs(eq("images/img_00000_a.png"), anyLong(), any());

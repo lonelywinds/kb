@@ -1,11 +1,5 @@
-package com.kb.pipeline.consumer;
+package com.kb.pipeline;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.kb.config.kafka.DocIngestTask;
-import com.kb.config.kafka.KbKafkaConfig;
-import com.kb.pipeline.MagicBytes;
-import com.kb.pipeline.ParseService;
 import com.kb.repo.DocStatus;
 import com.kb.repo.ImageStatus;
 import com.kb.repo.KbDocument;
@@ -15,8 +9,7 @@ import com.kb.repo.KbImageRepository;
 import com.kb.storage.MinioStorageService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -26,21 +19,20 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 /**
- * 拆分消费者（kb-doc-image）：文档级事件 → 图级状态行。
+ * 拆分（2026-12-31 Kafka 退役，自 DocSplitConsumer 提体）：文档 → 图级状态行。
  *
  * 流程：parse 抽图 → 二进制转存 MinIO {目录}/images/（检索后可回看原图）
  *   → magic 校验（坏图即 failed_final 落表，不进 VL 队列，0 次调用）
- *   → 事务内：DELETE 旧图行（Kafka 重投幂等重拆）+ 批量 INSERT pending + 文档 → ingesting
+ *   → 事务内：DELETE 旧图行（重拆幂等）+ 批量 INSERT pending + 文档 → ingesting
  *
- * VL 推进不在本消费者（设计第三章）：图行进 kb_image 表后由 PipelineScheduler 轮询拉取，
- * 单图 14s 远离 max.poll.interval 红线（本消费者只做 parse+转存，秒~分钟级）。
+ * VL 推进不在本类（设计第三章）：图行进 kb_image 表后由 PipelineScheduler 轮询拉取。
  * vlEnabled=false 时不插图行（total_images=0）——文档直通推进，块内无 [图:] 描述。
+ * 由 IngestCoordinator 认领 pending 文档驱动；异常上抛交协调器记次退避。
  */
 @Slf4j
-@Component
-public class DocSplitConsumer {
+@Service
+public class DocSplitService {
 
-    private final ObjectMapper objectMapper;
     private final ParseService parseService;
     private final MinioStorageService storage;
     private final KbDocumentRepository docRepo;
@@ -51,10 +43,9 @@ public class DocSplitConsumer {
     @Value("${kb.pipeline.image-describe.enabled:true}")
     boolean vlEnabled = true;
 
-    public DocSplitConsumer(ObjectMapper objectMapper, ParseService parseService,
-                            MinioStorageService storage, KbDocumentRepository docRepo,
-                            KbImageRepository imageRepo, PlatformTransactionManager txManager) {
-        this.objectMapper = objectMapper;
+    public DocSplitService(ParseService parseService, MinioStorageService storage,
+                           KbDocumentRepository docRepo, KbImageRepository imageRepo,
+                           PlatformTransactionManager txManager) {
         this.parseService = parseService;
         this.storage = storage;
         this.docRepo = docRepo;
@@ -62,22 +53,10 @@ public class DocSplitConsumer {
         this.txTemplate = new TransactionTemplate(txManager);
     }
 
-    @KafkaListener(id = "docSplitConsumer", topics = KbKafkaConfig.DOC_IMAGE_TOPIC)
-    public void onDocImage(String message) {
-        DocIngestTask task;
-        try {
-            task = objectMapper.readValue(message, DocIngestTask.class);
-        } catch (JsonProcessingException e) {
-            log.error("任务消息解析失败，跳过: {}", message, e);
-            return;
-        }
-        split(task);
-    }
-
     /** parse/转存（跨系统步骤，事务外）→ 幂等落表（唯一显式事务处，设计第八章）。 */
-    private void split(DocIngestTask task) {
-        String dir = dirOf(task.object());
-        try (var file = storage.get(task.object())) {
+    public void split(String object, String filename) {
+        String dir = dirOf(object);
+        try (var file = storage.get(object)) {
             var parsed = parseService.parse(file.stream(), file.filename());
             Map<String, byte[]> images = vlEnabled ? parsed.images() : Map.of();
 
@@ -87,13 +66,13 @@ public class DocSplitConsumer {
 
             LocalDateTime now = LocalDateTime.now();
             txTemplate.executeWithoutResult(tx -> {
-                imageRepo.deleteByFileId(task.object());
+                imageRepo.deleteByFileId(object);
                 imageRepo.saveAll(images.entrySet().stream()
-                        .map(e -> newImage(task.object(), e.getKey(), e.getValue(), now))
+                        .map(e -> newImage(object, e.getKey(), e.getValue(), now))
                         .toList());
-                KbDocument doc = docRepo.findById(task.object())
+                KbDocument doc = docRepo.findById(object)
                         .orElseThrow(() -> new IllegalStateException(
-                                "kb_document 缺行（上传接口应先登记）: " + task.object()));
+                                "kb_document 缺行（上传接口应先登记）: " + object));
                 doc.setStatus(DocStatus.INGESTING);
                 doc.setTotalImages(images.size());
                 doc.setDoneImages(0);
@@ -101,9 +80,9 @@ public class DocSplitConsumer {
                 doc.setUpdatedAt(now);
                 docRepo.save(doc);
             });
-            log.info("拆分完成: object={} 图总数={}", task.object(), images.size());
+            log.info("拆分完成: object={} 图总数={}", object, images.size());
         } catch (IOException e) {
-            throw new IllegalStateException("文档流关闭失败: " + task.object(), e);
+            throw new IllegalStateException("文档流关闭失败: " + object, e);
         }
     }
 

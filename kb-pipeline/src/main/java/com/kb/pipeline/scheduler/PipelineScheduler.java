@@ -1,7 +1,5 @@
 package com.kb.pipeline.scheduler;
 
-import com.kb.config.kafka.DocIngestTask;
-import com.kb.config.kafka.KbKafkaProducer;
 import com.kb.pipeline.VlService;
 import com.kb.repo.DocStatus;
 import com.kb.repo.ImageStatus;
@@ -25,19 +23,19 @@ import java.util.UUID;
 
 /**
  * 图级摄取引擎（v4 核心，设计见 docs/图级摄取管道设计.md 第三/五/六章）：
- * fixedDelay 轮询（默认 1min，不并发叠加），四步合一：
+ * fixedDelay 轮询（默认 1min，不并发叠加），三步合一（2026-12-31 Kafka 退役，
+ * 原步骤4「停滞重发事件」随事件面一起消亡——DB 行即事件，轮询者天然不丢）：
  *
  * 1. 回炉：running 超 stale-running(5min) → pending（消费者/VL 后崩溃残留兜底）
  * 2. 拉取：原子认领 pending∪failed(fail_count&lt;3) ORDER BY file_id,image_key LIMIT pull-limit，
  *    逐张：MinIO 取字节 → VL 描述 → done(+desc，空响应×2 亦终态 desc=null) / failed+1 / failed_final
  * 3. 完成判定：按 fileId 聚合 kb_image，ingesting 文档全终态时——
- *    failed_final 占比 > fail-ratio → 文档 failed（不入库）；否则发 kb-doc-chunk、文档 → chunking
- * 4. 停滞重发：pending 停滞 → 重发拆分事件；chunking 停滞 → 重发 chunk 事件
- *    （事件异步发送丢失/整条 retry 链耗尽的自愈兜底，设计第八章）
+ *    failed_final 占比 > fail-ratio → 文档 failed（不入库）；否则文档 → chunking
+ *    （IngestCoordinator 认领 chunking 行接手切块入库）
  *
  * 失败分类铁律（第六章）：默认 A（failed 可重派），仅确定性证据判 B（failed_final）：
- * magic 校验在拆分消费者已拦；此处 MinIO NoSuchKey → B、VL 4xx 拒绝解码 → B、其余（网络
- * 抖动/5xx/ollama 挂/未知）一律 A。跨系统调用（VL 14s/MinIO/Kafka）绝不进事务。
+ * magic 校验在拆分段已拦；此处 MinIO NoSuchKey → B、VL 4xx 拒绝解码 → B、其余（网络
+ * 抖动/5xx/ollama 挂/未知）一律 A。跨系统调用（VL/MinIO）绝不进事务。
  */
 @Slf4j
 @Component
@@ -47,37 +45,29 @@ public class PipelineScheduler {
     private final KbImageRepository imageRepo;
     private final MinioStorageService storage;
     private final VlService vlService;
-    private final KbKafkaProducer producer;
 
     private final int pullLimit;
     private final Duration staleRunning;
-    private final Duration stalePending;
-    private final Duration staleChunking;
     private final double failRatio;
     private final int maxFailCount;
 
     public PipelineScheduler(KbDocumentRepository docRepo, KbImageRepository imageRepo,
-                             MinioStorageService storage, VlService vlService, KbKafkaProducer producer,
+                             MinioStorageService storage, VlService vlService,
                              @Value("${kb.pipeline.scheduler.pull-limit:200}") int pullLimit,
                              @Value("${kb.pipeline.scheduler.stale-running:PT5M}") Duration staleRunning,
-                             @Value("${kb.pipeline.scheduler.stale-pending:PT10M}") Duration stalePending,
-                             @Value("${kb.pipeline.scheduler.stale-chunking:PT30M}") Duration staleChunking,
                              @Value("${kb.pipeline.scheduler.fail-ratio:0.3}") double failRatio,
                              @Value("${kb.pipeline.scheduler.max-fail-count:3}") int maxFailCount) {
         this.docRepo = docRepo;
         this.imageRepo = imageRepo;
         this.storage = storage;
         this.vlService = vlService;
-        this.producer = producer;
         this.pullLimit = pullLimit;
         this.staleRunning = staleRunning;
-        this.stalePending = stalePending;
-        this.staleChunking = staleChunking;
         this.failRatio = failRatio;
         this.maxFailCount = maxFailCount;
     }
 
-    /** 四步各自兜异常：一步炸不拖累同轮后续步骤（@Scheduled 对异常只记日志，下轮照常）。 */
+    /** 三步各自兜异常：一步炸不拖累同轮后续步骤（@Scheduled 对异常只记日志，下轮照常）。 */
     @Scheduled(fixedDelayString = "${kb.pipeline.scheduler.interval:60000}")
     public void tick() {
         try {
@@ -94,11 +84,6 @@ public class PipelineScheduler {
             finalizeDocuments();
         } catch (RuntimeException e) {
             log.error("完成判定步骤失败", e);
-        }
-        try {
-            redispatchStale();
-        } catch (RuntimeException e) {
-            log.error("停滞重发步骤失败", e);
         }
     }
 
@@ -251,36 +236,11 @@ public class PipelineScheduler {
                         doc.getFileId(), finalFailN, total, failRatio);
                 continue;
             }
-            doc.setStatus(DocStatus.CHUNKING);     // 已判定待入库；degraded 由阶段B完成时标注
+            doc.setStatus(DocStatus.CHUNKING);     // 已判定待入库；degraded 由切块段完成时标注
             docRepo.save(doc);
-            producer.sendDocChunk(new DocIngestTask(doc.getFileId(), doc.getFilename()));
-            log.info("文档全终态，转切块入库: {} total={} done={} failed_final={}{}",
+            log.info("文档全终态，转切块入库（IngestCoordinator 认领）: {} total={} done={} failed_final={}{}",
                     doc.getFileId(), total, doneN, finalFailN,
                     finalFailN > 0 ? "（降级）" : "");
-        }
-    }
-
-    /**
-     * 步骤4：事件丢失自愈兜底，双扫——
-     * pending 停滞：上传接口"INSERT 成功、发事件失败"（发前崩溃/Kafka 不可达），
-     *   文档有行但无消息驱动拆分 → 重发拆分事件（拆分幂等重拆）；
-     * chunking 停滞：判定后 sendDocChunk 异步发送失败（只记日志不抛）文档卡 chunking，
-     *   或阶段B整条 retry 链耗尽进 dlt → 重发 chunk 事件（阶段B先删后插幂等）。
-     * 阈值须大于对应阶段正常耗时：chunking 的 30min 防大文档入库中被误重发。
-     */
-    void redispatchStale() {
-        LocalDateTime now = LocalDateTime.now();
-        for (KbDocument doc : docRepo.findByStatusAndUpdatedAtBefore(DocStatus.PENDING, now.minus(stalePending))) {
-            producer.sendDocImage(new DocIngestTask(doc.getFileId(), doc.getFilename()));
-            doc.setUpdatedAt(now);   // 刷新，防下一轮立刻再发
-            docRepo.save(doc);
-            log.warn("pending 停滞超 {}，重发拆分事件: {}", stalePending, doc.getFileId());
-        }
-        for (KbDocument doc : docRepo.findByStatusAndUpdatedAtBefore(DocStatus.CHUNKING, now.minus(staleChunking))) {
-            producer.sendDocChunk(new DocIngestTask(doc.getFileId(), doc.getFilename()));
-            doc.setUpdatedAt(now);
-            docRepo.save(doc);
-            log.warn("chunking 停滞超 {}，重发切块事件: {}", staleChunking, doc.getFileId());
         }
     }
 

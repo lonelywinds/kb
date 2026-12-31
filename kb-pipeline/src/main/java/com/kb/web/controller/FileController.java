@@ -1,7 +1,5 @@
 package com.kb.web.controller;
 
-import com.kb.config.kafka.DocIngestTask;
-import com.kb.config.kafka.KbKafkaProducer;
 import com.kb.pipeline.DocDeletionService;
 import com.kb.pipeline.DocVersionService;
 import com.kb.repo.KbDocument;
@@ -24,7 +22,6 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -49,7 +46,6 @@ import java.util.Map;
 @RequestMapping("/api/files")
 public class FileController {
     private final MinioStorageService storage;
-    private final KbKafkaProducer kbKafkaProducer;
     private final KbDocumentRepository docRepo;
     private final DocVersionService versionService;
     private final DocDeletionService deletionService;
@@ -60,7 +56,7 @@ public class FileController {
             return ResponseEntity.badRequest().body(Map.of("error", "未选择文件"));
         }
         try {
-            List<DocIngestTask> tasks = new ArrayList<>();
+            int uploaded = 0;
             LocalDateTime now = LocalDateTime.now();
             for (MultipartFile f : files) {
                 if (f.isEmpty()) continue;
@@ -79,13 +75,11 @@ public class FileController {
                     log.warn("并发窄窗跳过（对象已传 MinIO 成孤儿，可忽略）: {} file={}", filename, fileId);
                     continue;
                 }
+                // pending 行即事件：IngestCoordinator 下一轮（默认 10s）认领拆分
                 docRepo.save(KbDocument.pending(fileId, filename, now));
-                tasks.add(new DocIngestTask(fileId, filename));
+                uploaded++;
             }
-            if (!tasks.isEmpty()) {
-                kbKafkaProducer.sendDocImage(tasks);
-            }
-            return ResponseEntity.ok(Map.of("uploaded", tasks.size()));
+            return ResponseEntity.ok(Map.of("uploaded", uploaded));
         } catch (IllegalStateException e) {
             log.error("上传失败", e);
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));

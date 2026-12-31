@@ -1,10 +1,9 @@
 package com.kb.web.controller;
 
-import com.kb.config.kafka.DocIngestTask;
-import com.kb.config.kafka.KbKafkaProducer;
 import com.kb.pipeline.DocDeletionService;
 import com.kb.pipeline.DocVersionService;
 import com.kb.repo.DocStatus;
+import com.kb.repo.KbDocument;
 import com.kb.repo.KbDocumentRepository;
 import com.kb.repo.KbDocVersion;
 import com.kb.storage.MinioStorageService;
@@ -26,7 +25,6 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -41,13 +39,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * FileController 单测：MockMvc standalone 模式，service 全 mock，不起 Spring 容器。
- * 钉行为：上传三件事（存文件/登记 kb_document/发拆分事件）、缺参 400、空文件跳过、
- * storage 异常转 500、列表序列化。
+ * 钉行为：上传两件事（存文件/登记 kb_document pending 行——该行即事件，IngestCoordinator
+ * 认领）、缺参 400、空文件跳过、storage 异常转 500、列表序列化。
  */
 class FileControllerTest {
 
     private MinioStorageService storage;
-    private KbKafkaProducer producer;
     private KbDocumentRepository docRepo;
     private DocVersionService versionService;
     private DocDeletionService deletionService;
@@ -56,7 +53,6 @@ class FileControllerTest {
     @BeforeEach
     void setUp() {
         storage = mock(MinioStorageService.class);
-        producer = mock(KbKafkaProducer.class);
         docRepo = mock(KbDocumentRepository.class);
         versionService = mock(DocVersionService.class);
         deletionService = mock(DocDeletionService.class);
@@ -65,7 +61,7 @@ class FileControllerTest {
                 .thenReturn(new DocVersionService.Decision(
                         DocVersionService.Decision.Type.INIT, "k", 1, null));
         mvc = MockMvcBuilders.standaloneSetup(
-                new FileController(storage, producer, docRepo, versionService, deletionService)).build();
+                new FileController(storage, docRepo, versionService, deletionService)).build();
     }
 
     private MockMultipartFile part(String filename, byte[] content) {
@@ -77,7 +73,7 @@ class FileControllerTest {
     }
 
     @Test
-    @DisplayName("POST 多文件上传：200 + uploaded 计数，逐个交给 storage，任务清单一次性发布")
+    @DisplayName("POST 多文件上传：200 + uploaded 计数，逐个交给 storage，各落一行 pending")
     void upload_multipleFiles_returnsCount() throws Exception {
         when(storage.upload(anyString(), anyLong(), any()))
                 .thenReturn("2026-11-24/abcd1234/a.docx", "2026-11-24/abcd1234/b.pdf");
@@ -90,28 +86,26 @@ class FileControllerTest {
 
         verify(storage, times(2)).upload(anyString(), anyLong(), any());
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<DocIngestTask>> captor = ArgumentCaptor.forClass(List.class);
-        verify(producer).sendDocImage(captor.capture());
-        assertThat(captor.getValue()).hasSize(2);
-        assertThat(captor.getValue().get(0).object()).isEqualTo("2026-11-24/abcd1234/a.docx");
-        assertThat(captor.getValue().get(0).filename()).isEqualTo("a.docx");
-        assertThat(captor.getValue().get(1).object()).isEqualTo("2026-11-24/abcd1234/b.pdf");
-        assertThat(captor.getValue().get(1).filename()).isEqualTo("b.pdf");
+        ArgumentCaptor<KbDocument> captor = ArgumentCaptor.forClass(KbDocument.class);
+        verify(docRepo, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(KbDocument::getFileId)
+                .containsExactly("2026-11-24/abcd1234/a.docx", "2026-11-24/abcd1234/b.pdf");
+        assertThat(captor.getAllValues()).extracting(KbDocument::getStatus)
+                .containsOnly(DocStatus.PENDING);
     }
 
     @Test
-    @DisplayName("POST 缺 files 参数：400，不触碰 storage、不发布任务")
+    @DisplayName("POST 缺 files 参数：400，不触碰 storage、不落 pending 行")
     void upload_missingParam_returns400() throws Exception {
         mvc.perform(multipart("/api/files"))
                 .andExpect(status().isBadRequest());
 
         verify(storage, never()).upload(anyString(), anyLong(), any());
-        verify(producer, never()).sendDocImage(anyList());
+        verify(docRepo, never()).save(any(KbDocument.class));
     }
 
     @Test
-    @DisplayName("POST 含空文件：空文件跳过，uploaded=0，不发布任务")
+    @DisplayName("POST 含空文件：空文件跳过，uploaded=0，不落 pending 行")
     void upload_emptyFile_skipped() throws Exception {
         mvc.perform(multipart("/api/files")
                         .file(part("empty.txt", new byte[0])))
@@ -119,11 +113,11 @@ class FileControllerTest {
                 .andExpect(jsonPath("$.uploaded").value(0));
 
         verify(storage, never()).upload(anyString(), anyLong(), any());
-        verify(producer, never()).sendDocImage(anyList());
+        verify(docRepo, never()).save(any(KbDocument.class));
     }
 
     @Test
-    @DisplayName("storage 抛 IllegalStateException：500 + error 信息，不发布任务")
+    @DisplayName("storage 抛 IllegalStateException：500 + error 信息，不落 pending 行")
     void upload_storageFails_returns500() throws Exception {
         when(storage.upload(anyString(), anyLong(), any()))
                 .thenThrow(new IllegalStateException("上传失败: boom"));
@@ -133,7 +127,7 @@ class FileControllerTest {
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.error").value("上传失败: boom"));
 
-        verify(producer, never()).sendDocImage(anyList());
+        verify(docRepo, never()).save(any(KbDocument.class));
     }
 
     @Test
@@ -153,10 +147,7 @@ class FileControllerTest {
         // 手动灌旧旁挂会被断点续算误认为已算结果——接口层直接无视这两个 part
         verify(storage, never()).uploadAs(anyString(), anyLong(), any());
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<DocIngestTask>> captor = ArgumentCaptor.forClass(List.class);
-        verify(producer).sendDocImage(captor.capture());
-        assertThat(captor.getValue()).hasSize(1);
+        verify(docRepo, times(1)).save(any(KbDocument.class));
     }
 
     @Test
@@ -176,7 +167,7 @@ class FileControllerTest {
     }
 
     @Test
-    @DisplayName("v4 上传三件事：MinIO 存文件后登记 kb_document(pending)，fileId=对象名")
+    @DisplayName("v4 上传两件事：MinIO 存文件后登记 kb_document(pending)，fileId=对象名")
     void upload_registersPendingDocument() throws Exception {
         when(storage.upload(anyString(), anyLong(), any()))
                 .thenReturn("2026-11-24/abcd1234/a.docx");
@@ -185,8 +176,7 @@ class FileControllerTest {
                         .file(part("a.docx", "AAA".getBytes())))
                 .andExpect(status().isOk());
 
-        org.mockito.ArgumentCaptor<com.kb.repo.KbDocument> captor =
-                org.mockito.ArgumentCaptor.forClass(com.kb.repo.KbDocument.class);
+        ArgumentCaptor<KbDocument> captor = ArgumentCaptor.forClass(KbDocument.class);
         verify(docRepo).save(captor.capture());
         assertThat(captor.getValue().getFileId()).isEqualTo("2026-11-24/abcd1234/a.docx");
         assertThat(captor.getValue().getStatus()).isEqualTo(DocStatus.PENDING);
@@ -197,7 +187,7 @@ class FileControllerTest {
     }
 
     @Test
-    @DisplayName("V1 内容未变：sha 与台账当前版相同 → 整体跳过（不传 MinIO/不建档/不发事件）")
+    @DisplayName("V1 内容未变：sha 与台账当前版相同 → 整体跳过（不传 MinIO/不建档）")
     void upload_sameContentAsCurrent_skipsEntirely() throws Exception {
         // 真实内容 "AAA" 的 sha 与台账一致——上传前快查命中
         when(versionService.current("a.docx"))
@@ -209,12 +199,11 @@ class FileControllerTest {
                 .andExpect(jsonPath("$.uploaded").value(0));
 
         verify(storage, never()).upload(anyString(), anyLong(), any());
-        verify(docRepo, never()).save(any(com.kb.repo.KbDocument.class));
-        verify(producer, never()).sendDocImage(anyList());
+        verify(docRepo, never()).save(any(KbDocument.class));
     }
 
     @Test
-    @DisplayName("V1 版本变更：sha 与台账不同 → 照常建档发事件（version+1 的清理在 markIngested 侧）")
+    @DisplayName("V1 版本变更：sha 与台账不同 → 照常建档（version+1 的清理在 markIngested 侧）")
     void upload_versionAdvance_stillRegistersAndDispatches() throws Exception {
         when(versionService.current("a.docx"))
                 .thenReturn(Optional.of(currentRow("different-sha")));
@@ -229,12 +218,11 @@ class FileControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.uploaded").value(1));
 
-        verify(docRepo).save(any(com.kb.repo.KbDocument.class));
-        verify(producer).sendDocImage(anyList());
+        verify(docRepo).save(any(KbDocument.class));
     }
 
     @Test
-    @DisplayName("V1 并发窄窗：快查未命中但 advanceOrInit 判 SKIP → 不建档不发事件（对象成孤儿，日志说明）")
+    @DisplayName("V1 并发窄窗：快查未命中但 advanceOrInit 判 SKIP → 不建档（对象成孤儿，日志说明）")
     void upload_concurrentSkipWindow_skipsAfterUpload() throws Exception {
         when(storage.upload(anyString(), anyLong(), any()))
                 .thenReturn("2026-12-29/abcd1234/a.docx");
@@ -248,8 +236,7 @@ class FileControllerTest {
                 .andExpect(jsonPath("$.uploaded").value(0));
 
         verify(storage).upload(anyString(), anyLong(), any()); // 白传了 MinIO（窄窗代价）
-        verify(docRepo, never()).save(any(com.kb.repo.KbDocument.class));
-        verify(producer, never()).sendDocImage(anyList());
+        verify(docRepo, never()).save(any(KbDocument.class));
     }
 
     /** 与 FileController.sha256 相同算法（流式 SHA-256），供测试构造同 sha 台账行。 */
