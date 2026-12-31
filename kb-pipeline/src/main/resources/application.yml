@@ -148,7 +148,17 @@ kb:
     image-describe:
       enabled: true            # VL 总开关；false 时拆分消费者不插图行（total_images=0），
                                # 文档直通推进、块内无 [图:] 描述（链路保底，模型未就绪也能走通）
-      model: qwen2.5vl:7b      # VL 模型（热跑实测单图 ~14s；显存吃紧降 3b）
+      provider: ollama         # ollama（默认，本地 GPU）| online（智谱 4.6v-flash 免费档，
+                               # ECS 无 GPU 迁移必选）。2026-12-31 对拍 12/12：在线 mean 19.9s
+                               # vs 本地 77s，遵守 200 字约束无截断、图标题零幻觉（本地曾把
+                               # 应用图标说成"模糊流程图"）；批量入库注意智谱免费档 429，
+                               # ~2-3 张一次，探针（tools/vl_online_probe.py）重试即通
+      model: qwen2.5vl:7b      # ollama 路径的 VL 模型（热跑实测单图 ~14s；显存吃紧降 3b）
+      online:                  # provider=online 时生效（vlOnlineChatModel bean）
+        base-url: https://open.bigmodel.cn/api/paas/v4   # 智谱 OpenAI 兼容端点（带版本段，
+                                                   # completionsPath 由 bean 显式给 /chat/completions）
+        model: glm-4.6v-flash
+        max-tokens: 800        # 常开思考（对拍 12/12 全程 reasoning_content 非空），给足预算
     scheduler:                 # PipelineScheduler 定时任务（回炉/拉取/完成判定/停滞重发）
       interval: 60000          # 轮询间隔 ms；fixedDelay 语义，上轮跑完才开始计时，不并发叠加
                                # （单轮 200 张 × ~14s ≈ 47min 属正常，瓶颈是 GPU 串行不是间隔）
