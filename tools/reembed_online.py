@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 
-MILVUS_URI = "http://localhost:19530"
+MILVUS_URI = os.environ.get("MILVUS_URI", "http://localhost:19530")  # 2026-12-31 上云后走 env（Zilliz 需配 MILVUS_TOKEN）
 SRC = "kb_chunks_springai"          # 旧库（本地 ollama bge-m3 口径）
 DST = "kb_chunks_bgem3_sf_v1"       # 新库（硅基流动 bge-m3 口径，见 application.yml）
 EMBED_URL = "https://api.siliconflow.cn/v1/embeddings"
@@ -64,7 +64,10 @@ def main():
         sys.exit("SILICONFLOW_API_KEY not set")
 
     from pymilvus import MilvusClient, DataType
-    client = MilvusClient(MILVUS_URI)
+    _kw = {"uri": MILVUS_URI}
+    if os.environ.get("MILVUS_TOKEN"):
+        _kw["token"] = os.environ["MILVUS_TOKEN"]
+    client = MilvusClient(**_kw)
 
     names = client.list_collections()
     for c in (SRC, DST):

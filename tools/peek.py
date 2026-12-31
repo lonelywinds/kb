@@ -1,16 +1,21 @@
 # -*- coding: utf-8 -*-
+import os
 import sys
 sys.stdout.reconfigure(encoding="utf-8")
 from pymilvus import MilvusClient
 from collections import Counter
 
-c = MilvusClient(uri="http://127.0.0.1:19530")
+COL = os.environ.get("MILVUS_COLLECTION", "kb_chunks_bgem3_sf_v1")
+_kw = {"uri": os.environ.get("MILVUS_URI", "http://127.0.0.1:19530")}
+if os.environ.get("MILVUS_TOKEN"):
+    _kw["token"] = os.environ["MILVUS_TOKEN"]
+c = MilvusClient(**_kw)
 print("collections:", c.list_collections())
-stats = c.get_collection_stats("kb_chunks")
+stats = c.get_collection_stats(COL)
 print("行数:", stats)
 
 # 全量拉 section 字段做章节分布
-res = c.query("kb_chunks", filter='section != ""', output_fields=["section", "chunk_id", "images"], limit=5000)
+res = c.query(COL, filter='section != ""', output_fields=["section", "chunk_id", "images"], limit=5000)
 rows = res if isinstance(res, list) else res[0]
 print("取回:", len(rows))
 

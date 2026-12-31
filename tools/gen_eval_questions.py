@@ -20,7 +20,7 @@ from collections import defaultdict
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-MILVUS = "http://127.0.0.1:19530"
+MILVUS = os.environ.get("MILVUS_URI", "http://127.0.0.1:19530")
 OLLAMA = "http://localhost:11434"
 GEN_MODEL = "qwen3.5:9b-q4_K_M"   # 离线出题役：盘里闲置的 9b，慢无所谓
 OUT = "kb-pipeline/src/test/resources/retrieval/eval-questions-v2.json"
@@ -37,7 +37,10 @@ ABSENT = [  # 知识库外问题（库=2026 Java+AI 面试宝典）
 
 def pull_chunks():
     from pymilvus import MilvusClient
-    c = MilvusClient(uri=MILVUS)
+    kw = {"uri": MILVUS}
+    if os.environ.get("MILVUS_TOKEN"):
+        kw["token"] = os.environ["MILVUS_TOKEN"]
+    c = MilvusClient(**kw)
     res = c.query("kb_chunks_springai", filter="", output_fields=["doc_id", "content", "metadata"], limit=4000)
     rows = res if isinstance(res, list) else res[0]
     chunks = []

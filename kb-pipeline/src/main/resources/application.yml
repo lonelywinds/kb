@@ -85,6 +85,14 @@ spring:
           keep-alive: 10m          # 与 chat 同理空闲卸载；bge-m3 仅 1.2G，冷加载 1-3s 可忽略
     vectorstore:
       milvus:
+        database-name: ${MILVUS_DB:default}  # Zilliz serverless 的库名是集群内部名（本实例
+                                             # db_250c33d7dcc8425，pymilvus list_databases 实测），
+                                             # 并没有 "default" 库——Spring AI 1.1.8 给每个请求
+                                             # Param 无条件塞 db_name，指向不存在的库时建库/插入/
+                                             # 检索全链 PERMISSION_DENIED 或 can't find collection
+                                             # （2026-12-31 八操作探针实证）。云端启动须带
+                                             # MILVUS_DB=db_250c33d7dcc8425；本地 docker milvus
+                                             # 缺省 default 不用动。
         collection-name: kb_chunks_bgem3_sf_v1  # 命名规范 kb_chunks_{模型}_{栈}_{版本}：换嵌入模型/
                                                 # 供应商必须建新 collection（同库混嵌=跨口径检索
                                                 # 静默劣化），启动时由 EmbeddingSchemaGuard 校验
@@ -95,6 +103,18 @@ kb:
   embedding-tag: bgem3_sf          # 当前向量口径标识：bge-m3 @ 硅基流动。EmbeddingSchemaGuard
                                    # 用它校验 collection-name（含此 tag 才许启动）——换模型/栈
                                    # 时同步改 tag + 建新 collection，防配置漂移导致混嵌
+  milvus:
+    # 连接走 MilvusConnectionConfig 手建 bean——Spring AI 1.1.8 autoconfigure 不读 uri/token
+    # （只接 host/port/username/password），配 client.uri/token 会静默回落 localhost。
+    # 2026-12-31 上云 Zilliz serverless 杭州区（裸 API key 实测可连，db_admin: 前缀反被拒）。
+    # env 注入不进 git（token 在 secrets/zilliz-token.txt，目录已 gitignore）；
+    # 缺省回落本地 docker milvus（http 无认证，空 token，库名 default）。
+    # 云端启动：MILVUS_URI=https://in03-...zilliz.com.cn MILVUS_TOKEN=<key>
+    # MILVUS_DB=db_250c33d7dcc8425（serverless 库名是集群内部名，pymilvus
+    # list_databases 可查；与 spring.ai.vectorstore.milvus.database-name 同源 env）
+    uri: ${MILVUS_URI:http://localhost:19530}
+    token: ${MILVUS_TOKEN:}
+    database: ${MILVUS_DB:default}
   minio:
     # 独立 kb-minio 容器（minio/docker-compose.yml）：文件存储与 Milvus 内部对象存储分离
     endpoint: http://127.0.0.1:9002
