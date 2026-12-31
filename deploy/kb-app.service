@@ -1,0 +1,18 @@
+[Unit]
+Description=kb-pipeline (RAG knowledge base web service)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# jar 固定名 /opt/kb/kb-pipeline.jar（升级 = 覆盖文件 + systemctl restart kb-app）
+WorkingDirectory=/opt/kb
+EnvironmentFile=/opt/kb/app.env
+ExecStart=/bin/sh -c 'exec java $JAVA_OPTS -jar /opt/kb/kb-pipeline.jar'
+Restart=on-failure
+RestartSec=10
+# systemd 停止发 SIGTERM，Spring Boot 优雅退出码 143 视为成功
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

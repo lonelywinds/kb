@@ -1,0 +1,60 @@
+# kb ECS 生产栈：仅 MySQL + MinIO（Milvus 走 Zilliz 云、生成/嵌入/精排/VL 全在线、Kafka 已退役）
+#
+# 与本机开发栈（mysql/、minio/ 目录）的区别：
+#   1. MySQL 加 2G 内存预算调优（buffer pool 64M + 关 performance_schema，实测数据量仅 ~3MB）
+#   2. MinIO 去掉 milvus 外部网络（ECS 不跑本地 Milvus）
+#   3. 端口/账密与 application.yml 保持一致（3307/9002/kb/kb-mysql-2026/kbminio/kb-minio-2026），
+#      应用零数据源配置即可连上——改账密必须同步 SPRING_DATASOURCE_*/kb.minio 覆盖，v1 不动
+#
+# 安全组只放行 8080（按需）；3307/9002/9003 不对公网开。
+services:
+  mysql:
+    container_name: kb-mysql
+    image: mysql:8.4
+    ports:
+      - "127.0.0.1:3307:3306"   # 只绑本机（应用跑宿主机）；安全组无需放行
+    environment:
+      MYSQL_ROOT_PASSWORD: kb-mysql-2026
+      MYSQL_DATABASE: kb
+      MYSQL_USER: kb
+      MYSQL_PASSWORD: kb-mysql-2026
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=64M      # 2G 预算调优：数据量 ~3MB，64M 绰绰有余
+      - --performance-schema=OFF           # 省约 150-300MB
+    volumes:
+      - mysql_data:/var/lib/mysql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-ukb", "-pkb-mysql-2026"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  minio:
+    container_name: kb-minio
+    # 本地构建镜像，registry 拉不到（AGPL 镜像源封锁）——开发机 docker save 后 scp 上来 load，
+    # 或试 quay.io/minio/minio:RELEASE.2025-07-23T15-54-02Z 直拉（README 步骤 2）
+    image: minio:RELEASE.2025-07-23T15-54-02Z-local
+    command: server /data --console-address ":9003"
+    ports:
+      - "127.0.0.1:9002:9000"   # S3 API（application.yml kb.minio.endpoint 指 127.0.0.1:9002）
+      - "127.0.0.1:9003:9003"   # Web 控制台（SSH 隧道访问：ssh -L 9003:127.0.0.1:9003）
+    environment:
+      MINIO_ROOT_USER: kbminio
+      MINIO_ROOT_PASSWORD: kb-minio-2026
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  mysql_data:
+  minio_data:
