@@ -23,6 +23,19 @@
   start.sh             # 无 systemd 兜底
 ```
 
+## 一键部署（推荐）
+
+```bash
+# 开发机 Git Bash（前提：ECS 已开 SSH 且密钥/密码可登）
+HOST=root@<ECS_IP> bash deploy/upload.sh
+# 停在「app.env 缺 key」时：ssh $HOST 填 /opt/kb/app.env 的 4 个 key，然后续跑：
+ssh root@<ECS_IP> 'bash /opt/kb/server-setup.sh'
+```
+
+upload.sh 做四件事：传 jar+套件 → docker save 传 minio 镜像 → 服务器跑 server-setup.sh（装 docker 检 JDK/swap → 镜像 → 容器等 healthy → systemd 起应用 → curl 冒烟）→ 报完成。全幂等，反复跑安全。
+
+另一条路：阿里云 Workbench CLI（免公网 IP/SSH 端口）——先 `workbench config` 配好凭证，之后上传与远程执行可托管给 Claude。以下分步手册两种路线通用。
+
 ## 部署步骤
 
 ### 0. 服务器装依赖（ECS，以 root 为例）

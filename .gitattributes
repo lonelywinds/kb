@@ -1,0 +1,2 @@
+# 部署脚本必须 LF：CRLF 传到 Linux 上 bash 直接语法炸
+deploy/*.sh text eol=lf
