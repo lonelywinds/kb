@@ -19,8 +19,6 @@
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <langchain4j.version>1.0.0</langchain4j.version>
-        <langchain4j-community.version>1.0.0-beta5</langchain4j-community.version>
         <poi.version>5.3.0</poi.version>
         <spring-ai.version>1.1.8</spring-ai.version>
         <spring-boot.version>3.5.3</spring-boot.version>
@@ -53,25 +51,6 @@
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-ooxml</artifactId>
             <version>${poi.version}</version>
-        </dependency>
-
-        <!-- LangChain4j 核心 + Ollama (embedding: bge-m3, chat: qwen2.5, vision: qwen2.5vl) -->
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j</artifactId>
-            <version>${langchain4j.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j-ollama</artifactId>
-            <version>${langchain4j-community.version}</version>
-        </dependency>
-
-        <!-- Milvus 向量库 -->
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j-milvus</artifactId>
-            <version>${langchain4j-community.version}</version>
         </dependency>
 
         <!-- JSON 处理（版本由 kb-parent 统一管理，与 kb-mcp 对齐） -->
