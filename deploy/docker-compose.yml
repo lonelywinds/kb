@@ -21,7 +21,7 @@ services:
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
-      - --innodb-buffer-pool-size=64M      # 2G 预算调优：数据量 ~3MB，64M 绰绰有余
+      - --innodb-buffer-pool-size=32M      # 1.6G 机挤压预算（数据量 ~3MB，32M 足够）
       - --performance-schema=OFF           # 省约 150-300MB
     volumes:
       - mysql_data:/var/lib/mysql
@@ -48,12 +48,10 @@ services:
     volumes:
       - minio_data:/data
     restart: unless-stopped
+    # 本地构建镜像内无 mc/curl/wget，容器内 healthcheck 无从落探——禁用，
+    # 存活由宿主探活接管：curl http://127.0.0.1:9002/minio/health/live（标准 live 端点）
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+      disable: true
 
 volumes:
   mysql_data:
