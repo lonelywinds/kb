@@ -7,7 +7,6 @@ import com.kb.auth.SessionService;
 import com.kb.repo.KbUser;
 import com.kb.repo.KbUserRepository;
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -31,7 +30,6 @@ import java.util.Map;
 @Slf4j
 @RestController
 @RequestMapping("/api/auth")
-@RequiredArgsConstructor
 public class AuthController {
 
     private static final int MAX_FAILS = 5;
@@ -42,6 +40,18 @@ public class AuthController {
     private final OrgTreeService trees;
     private final AuditLogger audit;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+    /** HTTPS 上线后置 true（KB_COOKIE_SECURE=true）：cookie 追加 Secure 标志，仅经 TLS 传输。 */
+    private final boolean cookieSecure;
+
+    public AuthController(KbUserRepository users, SessionService sessions, OrgTreeService trees,
+                          AuditLogger audit,
+                          @org.springframework.beans.factory.annotation.Value("${kb.cookie-secure:false}") boolean cookieSecure) {
+        this.users = users;
+        this.sessions = sessions;
+        this.trees = trees;
+        this.audit = audit;
+        this.cookieSecure = cookieSecure;
+    }
 
     public record LoginReq(String username, String password) {}
 
@@ -130,9 +140,10 @@ public class AuthController {
         return a instanceof Actor actor ? actor : Actor.anonymous();
     }
 
-    private static String sessionCookie(String value, long maxAgeSeconds) {
-        // HttpOnly 防 XSS 取 cookie；SameSite=Lax 防 CSRF 基本面；Secure 标志待 TLS 上线后补
+    private String sessionCookie(String value, long maxAgeSeconds) {
+        // HttpOnly 防 XSS 取 cookie；SameSite=Lax 防 CSRF 基本面；Secure 仅 TLS 链路传 cookie
         String c = SessionService.COOKIE + "=" + value + "; Path=/; HttpOnly; SameSite=Lax";
+        if (cookieSecure) c += "; Secure";
         return maxAgeSeconds >= 0 ? c + "; Max-Age=" + maxAgeSeconds : c;
     }
 

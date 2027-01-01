@@ -44,7 +44,7 @@ class AuthControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new AuthController(users, sessions, trees, audit);
+        controller = new AuthController(users, sessions, trees, audit, false);
         when(sessions.create(any(), any())).thenReturn("0123456789abcdef0123456789abcdef");
         when(trees.ancOrg(1L)).thenReturn(List.of(1L));
     }
@@ -140,6 +140,15 @@ class AuthControllerTest {
         ResponseEntity<?> res = controller.login(new AuthController.LoginReq("", ""), http());
         assertThat(res.getStatusCode().value()).isEqualTo(400);
         verify(users, never()).findByUsername(any());
+    }
+
+    @Test
+    @DisplayName("cookie Secure 开关：kb.cookie-secure=true 时 cookie 带 Secure（HTTPS 上线配套）")
+    void login_secureCookie() {
+        when(users.findByUsername("zhang")).thenReturn(Optional.of(activeUser()));
+        AuthController https = new AuthController(users, sessions, trees, audit, true);
+        ResponseEntity<?> res = https.login(new AuthController.LoginReq("zhang", RAW), http());
+        assertThat(res.getHeaders().getFirst("Set-Cookie")).contains("Secure");
     }
 
     @Test
