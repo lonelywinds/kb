@@ -94,6 +94,26 @@ const q = $('q'), ask = $('ask'), waiting = $('waiting'), answer = $('answer'),
       up = $('up'), bar = $('bar'), fill = $('fill'), msg = $('msg'), rows = $('rows');
 let files = [];
 
+/* ---- 访问凭证 ---- */
+// 服务端配了钥匙时 API 需带凭证：localStorage 存钥匙，401 弹框补录，403 说明只读
+async function authFetch(url, opts = {}) {
+  const token = localStorage.getItem('kb_auth') || '';
+  const headers = Object.assign({}, opts.headers, { 'X-Auth-Token': token });
+  let res = await fetch(url, Object.assign({}, opts, { headers }));
+  if (res.status === 401) {
+    const t = prompt('访问需要密码（管理钥匙，只读钥匙无法上传/删除）：');
+    if (t !== null) {
+      localStorage.setItem('kb_auth', t);
+      headers['X-Auth-Token'] = t;
+      res = await fetch(url, Object.assign({}, opts, { headers }));
+    }
+  } else if (res.status === 403) {
+    alert('当前是只读钥匙，上传/删除需要管理钥匙。');
+    throw new Error('forbidden (read-only key)');
+  }
+  return res;
+}
+
 /* ---- 问答 ---- */
 async function doAsk() {
   const text = q.value.trim();
@@ -102,7 +122,7 @@ async function doAsk() {
   answer.style.display = 'none'; meta.textContent = ''; srcs.style.display = 'none';
   const t0 = performance.now();
   try {
-    const res = await fetch('/api/ask?q=' + encodeURIComponent(text));
+    const res = await authFetch('/api/ask?q=' + encodeURIComponent(text));
     const a = await res.json();
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     answer.textContent = a.answer;
@@ -136,7 +156,7 @@ function esc(s) { // 模板插值统一过转义，防文档内容里的尖括�
 /* ---- 文档列表 ---- */
 async function refresh() {
   try {
-    const list = await (await fetch('/api/documents')).json();
+    const list = await (await authFetch('/api/documents')).json();
     $('docount').textContent = `文档 (${list.length})`;
     if (!list.length) {
       rows.innerHTML = '<tr><td colspan="5" class="empty">还没有文档——上传一个试试</td></tr>';
@@ -168,7 +188,7 @@ function statusZh(s) {
 
 /* 预览：/api/documents 无下载地址，到 MinIO 对象列表按 object 精确匹配取预签名 url */
 async function preview(fileId) {  try {
-    const list = await (await fetch('/api/files')).json();
+    const list = await (await authFetch('/api/files')).json();
     const hit = list.find(f => f.object === fileId);
     if (hit) window.open(hit.url, '_blank');
     else alert('MinIO 里找不到该文档原件');
@@ -179,7 +199,7 @@ async function preview(fileId) {  try {
 async function del(fileId, name) {
   if (!confirm(`确定下架「${name}」？\n向量块/图片行/版本台账将级联清理，MinIO 原件保留。`)) return;
   try {
-    const res = await fetch('/api/files/' + encodeURI(fileId), { method: 'DELETE' });
+    const res = await authFetch('/api/files/' + encodeURI(fileId), { method: 'DELETE' });
     if (res.status === 204) { msg.className = 'msg'; msg.textContent = '已下架: ' + name; refresh(); }
     else if (res.status === 404) { msg.className = 'msg err'; msg.textContent = '文档不存在（可能已删除）'; refresh(); }
     else { msg.className = 'msg err'; msg.textContent = '删除失败: HTTP ' + res.status; }
@@ -206,6 +226,7 @@ up.onclick = () => {
   files.forEach(f => fd.append('files', f));
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/files');
+  xhr.setRequestHeader('X-Auth-Token', localStorage.getItem('kb_auth') || '');
   xhr.upload.onprogress = e => {
     bar.style.display = 'block';
     fill.style.width = (e.loaded / e.total * 100).toFixed(1) + '%';
@@ -217,6 +238,14 @@ up.onclick = () => {
       picker.value = '';
       setFiles([]);
       setTimeout(refresh, 1500);
+    } else if (xhr.status === 401) {
+      const t = prompt('访问需要密码（管理钥匙，只读钥匙无法上传/删除）：');
+      if (t !== null) localStorage.setItem('kb_auth', t);
+      msg.className = 'msg err';
+      msg.textContent = '密码已记录，请重新点上传';
+    } else if (xhr.status === 403) {
+      msg.className = 'msg err';
+      msg.textContent = '上传失败：当前是只读钥匙';
     } else {
       msg.className = 'msg err';
       msg.textContent = '上传失败: ' + xhr.responseText;
