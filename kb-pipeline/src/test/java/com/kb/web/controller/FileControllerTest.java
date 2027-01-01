@@ -48,6 +48,7 @@ class FileControllerTest {
     private KbDocumentRepository docRepo;
     private DocVersionService versionService;
     private DocDeletionService deletionService;
+    private com.kb.auth.AuditLogger audit;
     private MockMvc mvc;
 
     @BeforeEach
@@ -56,12 +57,13 @@ class FileControllerTest {
         docRepo = mock(KbDocumentRepository.class);
         versionService = mock(DocVersionService.class);
         deletionService = mock(DocDeletionService.class);
+        audit = mock(com.kb.auth.AuditLogger.class);
         // 默认无台账行 + 推进返回 INIT：多数上传测试走「全新文档」路径
         when(versionService.advanceOrInit(anyString(), anyString(), any()))
                 .thenReturn(new DocVersionService.Decision(
                         DocVersionService.Decision.Type.INIT, "k", 1, null));
         mvc = MockMvcBuilders.standaloneSetup(
-                new FileController(storage, docRepo, versionService, deletionService)).build();
+                new FileController(storage, docRepo, versionService, deletionService, audit)).build();
     }
 
     private MockMultipartFile part(String filename, byte[] content) {

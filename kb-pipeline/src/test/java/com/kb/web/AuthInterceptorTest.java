@@ -1,23 +1,37 @@
 package com.kb.web;
 
+import com.kb.auth.Actor;
+import com.kb.auth.AuditLogger;
+import com.kb.auth.SessionService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import java.util.List;
+import java.util.Optional;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * AuthInterceptor 单测（认证 + 读写权限分级）：双钥匙矩阵全覆盖——
- * 关闭态放行 / 静态资源放行 / 三凭证通道 / RW 全通 / RO 读通写 403 / 错钥匙 401 / 空钥匙 401。
+ * AuthInterceptor 单测（P0 钥匙 + P1 session 三通道）：矩阵全覆盖——
+ * 关闭态放行 / 静态资源放行 / session 优先于钥匙 / session 用户写操作放行（P1 口径）/
+ * session 失效回落钥匙 / 钥匙三通道 / RW 全通 / RO 读通写 403 / 错钥匙 401 / 拒绝进审计。
  */
 class AuthInterceptorTest {
 
     private static final String RW = "rw-secret-123";
     private static final String RO = "ro-secret-456";
 
-    private final AuthInterceptor gate = new AuthInterceptor(RW, RO);
+    private final SessionService sessions = mock(SessionService.class);
+    private final AuditLogger audit = mock(AuditLogger.class);
+    private final AuthInterceptor gate = new AuthInterceptor(RW, RO, sessions, audit);
     private final MockHttpServletResponse resp = new MockHttpServletResponse();
 
     private MockHttpServletRequest req(String method, String uri) {
@@ -27,9 +41,9 @@ class AuthInterceptorTest {
     }
 
     @Test
-    @DisplayName("门禁关闭（双钥匙全空）：任何请求放行（本地开发态）")
+    @DisplayName("门禁关闭（双钥匙全空）：任何请求放行（本地开发态，session 通道仍可试）")
     void disabled_passesAll() throws Exception {
-        AuthInterceptor off = new AuthInterceptor("", "");
+        AuthInterceptor off = new AuthInterceptor("", "", sessions, audit);
         assertThat(off.preHandle(req("DELETE", "/api/files/x"), resp, null)).isTrue();
     }
 
@@ -41,6 +55,43 @@ class AuthInterceptorTest {
     }
 
     @Test
+    @DisplayName("session 通道：有效登录态放行（含写操作——P1 用户写权不分级，P2 上 canManage）并写入身份")
+    void sessionUser_passesAndSetsActor() throws Exception {
+        when(sessions.get("sid-ok")).thenReturn(Optional.of(
+                new SessionService.Session(7L, "zhang", "MEMBER", 3L, 5L, List.of(3L, 1L), List.of(5L, 2L), null)));
+        MockHttpServletRequest r = req("DELETE", "/api/files/2026/x.docx");
+        r.setCookies(new Cookie(SessionService.COOKIE, "sid-ok"));
+        assertThat(gate.preHandle(r, resp, null)).isTrue();
+        Actor actor = (Actor) r.getAttribute(Actor.ATTR);
+        assertThat(actor.type()).isEqualTo(Actor.TYPE_USER);
+        assertThat(actor.username()).isEqualTo("zhang");
+        assertThat(actor.role()).isEqualTo("MEMBER");
+    }
+
+    @Test
+    @DisplayName("session 失效回落钥匙通道：过期登录 + RW 钥匙仍全通")
+    void expiredSession_fallsBackToKey() throws Exception {
+        when(sessions.get("sid-old")).thenReturn(Optional.empty());
+        MockHttpServletRequest r = req("POST", "/api/files");
+        r.setCookies(new Cookie(SessionService.COOKIE, "sid-old"));
+        r.addHeader("X-Auth-Token", RW);
+        assertThat(gate.preHandle(r, resp, null)).isTrue();
+        assertThat(((Actor) r.getAttribute(Actor.ATTR)).type()).isEqualTo(Actor.TYPE_RW_KEY);
+    }
+
+    @Test
+    @DisplayName("session 优先于钥匙：两者都在时按用户身份走")
+    void sessionTakesPrecedence_overKey() throws Exception {
+        when(sessions.get("sid-ok")).thenReturn(Optional.of(
+                new SessionService.Session(9L, "li", "ORG_ADMIN", 1L, null, List.of(1L), List.of(), null)));
+        MockHttpServletRequest r = req("GET", "/api/documents");
+        r.setCookies(new Cookie(SessionService.COOKIE, "sid-ok"));
+        r.addHeader("X-Auth-Token", RO);
+        assertThat(gate.preHandle(r, resp, null)).isTrue();
+        assertThat(((Actor) r.getAttribute(Actor.ATTR)).username()).isEqualTo("li");
+    }
+
+    @Test
     @DisplayName("管理钥匙：读写全通")
     void rwKey_allMethods() throws Exception {
         assertThat(gate.preHandle(header(req("GET", "/api/search"), "X-Auth-Token", RW), resp, null)).isTrue();
@@ -49,7 +100,7 @@ class AuthInterceptorTest {
     }
 
     @Test
-    @DisplayName("只读钥匙：GET 通，POST/DELETE 一律 403")
+    @DisplayName("只读钥匙：GET 通，POST/DELETE/PUT 一律 403 且进审计")
     void roKey_readsYesWrites403() throws Exception {
         assertThat(gate.preHandle(header(req("GET", "/api/search"), "X-Auth-Token", RO), resp, null)).isTrue();
         for (String m : new String[]{"POST", "DELETE", "PUT"}) {
@@ -57,6 +108,7 @@ class AuthInterceptorTest {
             assertThat(gate.preHandle(header(req(m, "/api/files"), "X-Auth-Token", RO), r, null)).isFalse();
             assertThat(r.getStatus()).isEqualTo(403);
         }
+        verify(audit, org.mockito.Mockito.times(3)).denied(any(Actor.class), any(MockHttpServletRequest.class));
     }
 
     @Test
@@ -71,19 +123,20 @@ class AuthInterceptorTest {
     }
 
     @Test
-    @DisplayName("错钥匙 401（unauthorized），不是 403")
+    @DisplayName("错钥匙 401（unauthorized）且进审计；不是 403")
     void wrongToken_401() throws Exception {
         MockHttpServletResponse r = new MockHttpServletResponse();
         assertThat(gate.preHandle(header(req("GET", "/api/search"), "X-Auth-Token", "nope"), r, null)).isFalse();
         assertThat(r.getStatus()).isEqualTo(401);
         assertThat(r.getContentAsString()).contains("unauthorized");
+        verify(audit).denied(any(Actor.class), any(MockHttpServletRequest.class));
     }
 
     @Test
     @DisplayName("无钥匙 401；只配 RW 时 RO 钥匙也 401")
     void noToken_401_and_roKeyInvalidWhenNotConfigured() throws Exception {
         assertThat(gate.preHandle(req("GET", "/api/search"), new MockHttpServletResponse(), null)).isFalse();
-        AuthInterceptor rwOnly = new AuthInterceptor(RW, "");
+        AuthInterceptor rwOnly = new AuthInterceptor(RW, "", sessions, audit);
         MockHttpServletResponse r = new MockHttpServletResponse();
         assertThat(rwOnly.preHandle(header(req("GET", "/api/ask"), "X-Auth-Token", RO), r, null)).isFalse();
         assertThat(r.getStatus()).isEqualTo(401);

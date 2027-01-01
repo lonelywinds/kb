@@ -58,7 +58,8 @@
 <body>
 <div class="wrap">
   <h1>kb 知识库</h1>
-  <div class="sub">问答（检索→精排→拒答门→生成） · 文档管理（版本/入库状态/删除）</div>
+  <div class="sub"><span id="whoami" style="margin-right:8px"></span>问答（检索→精排→拒答门→生成） · 文档管理（版本/入库状态/删除）
+    <a href="#" id="logout" style="float:right;color:#8a94a6;text-decoration:none;font-size:12px;display:none">退出</a></div>
 
   <div class="card">
     <div class="askrow">
@@ -94,25 +95,40 @@ const q = $('q'), ask = $('ask'), waiting = $('waiting'), answer = $('answer'),
       up = $('up'), bar = $('bar'), fill = $('fill'), msg = $('msg'), rows = $('rows');
 let files = [];
 
-/* ---- 访问凭证 ---- */
-// 服务端配了钥匙时 API 需带凭证：localStorage 存钥匙，401 弹框补录，403 说明只读
+/* ---- 访问凭证（P1：登录 session 优先，浏览器自动带 KB_SESSION cookie；localStorage 钥匙兜底）---- */
+// 401 = session 与钥匙都无效 → 跳登录页；403 = 只读身份写操作
 async function authFetch(url, opts = {}) {
   const token = localStorage.getItem('kb_auth') || '';
   const headers = Object.assign({}, opts.headers, { 'X-Auth-Token': token });
-  let res = await fetch(url, Object.assign({}, opts, { headers }));
-  if (res.status === 401) {
-    const t = prompt('访问需要密码（管理钥匙，只读钥匙无法上传/删除）：');
-    if (t !== null) {
-      localStorage.setItem('kb_auth', t);
-      headers['X-Auth-Token'] = t;
-      res = await fetch(url, Object.assign({}, opts, { headers }));
-    }
+  let res = await fetch(url, Object.assign({}, opts, { headers, credentials: 'same-origin' }));
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    location.href = '/login.html';
+    throw new Error('unauthorized (跳转登录)');
   } else if (res.status === 403) {
-    alert('当前是只读钥匙，上传/删除需要管理钥匙。');
-    throw new Error('forbidden (read-only key)');
+    alert('当前是只读身份，上传/删除需要管理权限。');
+    throw new Error('forbidden (read-only)');
   }
   return res;
 }
+
+/* ---- 身份条：已登录显示用户名 + 退出 ---- */
+(async () => {
+  try {
+    const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const me = await res.json();
+    if (me.username) {
+      $('whoami').textContent = '👤 ' + me.username + ' ·';
+      const lo = $('logout');
+      lo.style.display = 'inline';
+      lo.onclick = async e => {
+        e.preventDefault();
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+        location.href = '/login.html';
+      };
+    }
+  } catch (e) { /* 静默：未登录态无身份条 */ }
+})();
 
 /* ---- 问答 ---- */
 async function doAsk() {
@@ -239,10 +255,7 @@ up.onclick = () => {
       setFiles([]);
       setTimeout(refresh, 1500);
     } else if (xhr.status === 401) {
-      const t = prompt('访问需要密码（管理钥匙，只读钥匙无法上传/删除）：');
-      if (t !== null) localStorage.setItem('kb_auth', t);
-      msg.className = 'msg err';
-      msg.textContent = '密码已记录，请重新点上传';
+      location.href = '/login.html'; // session 与钥匙都无效 → 登录页
     } else if (xhr.status === 403) {
       msg.className = 'msg err';
       msg.textContent = '上传失败：当前是只读钥匙';

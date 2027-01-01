@@ -65,3 +65,59 @@ CREATE TABLE IF NOT EXISTS kb_answer_cache (
   created_at    DATETIME    NOT NULL,
   expires_at    DATETIME    NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ===== 权限体系（P1，设计见 docs/权限与审计设计.md §3；2027-01-01 拍板：双树结构）=====
+
+-- 组织树：parent_id 父子（拍板⑥）；NULL=树根，跨树=多租户隔离，不设深度限制。
+CREATE TABLE IF NOT EXISTS kb_org (
+  id         BIGINT      PRIMARY KEY AUTO_INCREMENT,
+  name       VARCHAR(64) NOT NULL,
+  parent_id  BIGINT      NULL,
+  created_at DATETIME    NOT NULL,
+  UNIQUE KEY uk_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 部门树：最多三级（拍板①，管理面创建/移动时校验深度；表结构天然支持 N 级）。
+CREATE TABLE IF NOT EXISTS kb_dept (
+  id         BIGINT      PRIMARY KEY AUTO_INCREMENT,
+  org_id     BIGINT      NOT NULL,            -- 归属组织（部门只挂一棵组织树）
+  name       VARCHAR(64) NOT NULL,
+  parent_id  BIGINT      NULL,               -- NULL=一级部门
+  created_at DATETIME    NOT NULL,
+  UNIQUE KEY uk_org_name (org_id, name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS kb_user (
+  id              BIGINT       PRIMARY KEY AUTO_INCREMENT,
+  org_id          BIGINT       NOT NULL,
+  dept_id         BIGINT       NULL,          -- NULL=未入部门（检索域只剩祖先链 ORG）
+  username        VARCHAR(32)  NOT NULL,
+  password_hash   VARCHAR(80)  NOT NULL,      -- BCrypt
+  display_name    VARCHAR(64)  NOT NULL,
+  role            VARCHAR(16)  NOT NULL,      -- ORG_ADMIN / DEPT_ADMIN / MEMBER
+  status          VARCHAR(16)  NOT NULL,      -- ACTIVE / DISABLED
+  failed_attempts INT          NOT NULL DEFAULT 0,
+  locked_until    DATETIME     NULL,          -- 连错 5 次锁 10 分钟（登录限速）
+  created_at      DATETIME     NOT NULL,
+  updated_at      DATETIME     NOT NULL,
+  UNIQUE KEY uk_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 功能日志：操作审计（只 INSERT；应用层无 UPDATE/DELETE，仅保留期清理可删）。
+CREATE TABLE IF NOT EXISTS kb_audit_log (
+  id            BIGINT       PRIMARY KEY AUTO_INCREMENT,
+  at            DATETIME(3)  NOT NULL,
+  actor_type    VARCHAR(16)  NOT NULL,        -- USER / RW_KEY / RO_KEY / ANONYMOUS
+  actor_id      VARCHAR(64)  NULL,
+  username      VARCHAR(32)  NULL,            -- 冗余展示（用户改名后审计行不变义）
+  action        VARCHAR(32)  NOT NULL,        -- LOGIN/LOGIN_FAILED/LOGOUT/DENIED/UPLOAD/DELETE/...
+  resource_type VARCHAR(16)  NULL,            -- DOCUMENT / USER / DEPT / ORG / SESSION
+  resource_id   VARCHAR(128) NULL,
+  result        VARCHAR(16)  NOT NULL,        -- SUCCESS / DENIED / ERROR
+  detail        TEXT         NULL,            -- JSON：action 自定 schema
+  ip            VARCHAR(45)  NULL,            -- IPv6 长度
+  user_agent    VARCHAR(256) NULL,
+  KEY idx_at (at),
+  KEY idx_actor (actor_id, at),
+  KEY idx_action (action, at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

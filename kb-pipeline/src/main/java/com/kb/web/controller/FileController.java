@@ -1,5 +1,7 @@
 package com.kb.web.controller;
 
+import com.kb.auth.Actor;
+import com.kb.auth.AuditLogger;
 import com.kb.pipeline.DocDeletionService;
 import com.kb.pipeline.DocVersionService;
 import com.kb.repo.KbDocument;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
@@ -49,9 +52,11 @@ public class FileController {
     private final KbDocumentRepository docRepo;
     private final DocVersionService versionService;
     private final DocDeletionService deletionService;
+    private final AuditLogger audit;
 
     @PostMapping
-    public ResponseEntity<?> upload(@RequestParam("files") MultipartFile[] files) throws IOException {
+    public ResponseEntity<?> upload(@RequestParam("files") MultipartFile[] files, HttpServletRequest http)
+            throws IOException {
         if (files == null || files.length == 0) {
             return ResponseEntity.badRequest().body(Map.of("error", "未选择文件"));
         }
@@ -79,6 +84,8 @@ public class FileController {
                 docRepo.save(KbDocument.pending(fileId, filename, now));
                 uploaded++;
             }
+            audit.log(actorOf(http), AuditLogger.A_UPLOAD, "DOCUMENT", null,
+                    AuditLogger.R_SUCCESS, "{\"count\":" + uploaded + "}", http);
             return ResponseEntity.ok(Map.of("uploaded", uploaded));
         } catch (IllegalStateException e) {
             log.error("上传失败", e);
@@ -100,13 +107,21 @@ public class FileController {
      * （捕获值带前导 /，剥掉）；URL 编码斜杠在 Tomcat 默认被拒，走不通。
      */
     @DeleteMapping("/{*fileId}")
-    public ResponseEntity<?> delete(@PathVariable("fileId") String fileId) {
+    public ResponseEntity<?> delete(@PathVariable("fileId") String fileId, HttpServletRequest http) {
         String id = fileId.startsWith("/") ? fileId.substring(1) : fileId;
         boolean deleted = deletionService.deleteByFileId(id);
         if (!deleted) {
             return ResponseEntity.notFound().build();
         }
+        audit.log(actorOf(http), AuditLogger.A_DELETE, "DOCUMENT", id,
+                AuditLogger.R_SUCCESS, null, http);
         return ResponseEntity.noContent().build();
+    }
+
+    /** 拦截器认证结论；本地门禁关闭态可能为 null（记 ANONYMOUS）。 */
+    private static Actor actorOf(HttpServletRequest http) {
+        Object a = http.getAttribute(Actor.ATTR);
+        return a instanceof Actor actor ? actor : Actor.anonymous();
     }
 
     /** 流式 SHA-256（285MB 文档不落内存）；算不出（IO 异常）返回 null——null 视为永远不同，必然走管道。 */
